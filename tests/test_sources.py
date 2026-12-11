@@ -135,3 +135,22 @@ def test_unknown_source():
 def test_messages_have_no_paths():
     for c in (sources.VideoNotAllowed, sources.VideoTooLong, sources.VideoUnavailable):
         assert "/" not in c().message
+
+
+def test_wildcard_allows_any_id_but_keeps_max_duration(cfg, fakes, monkeypatch):
+    monkeypatch.setattr(sources, "settings", dataclasses.replace(cfg, yt_allowlist=frozenset({"*"}),
+                                                                 yt_max_seconds=600.0))
+    info = asyncio.run(sources.resolve("youtube", "zyxwvutsrqp"))
+    assert info.video_id == "yt-zyxwvutsrqp" and fakes["dl"] == 1
+    with pytest.raises(sources.VideoNotAllowed):  # el id sigue validándose
+        asyncio.run(sources.resolve("youtube", "no-valid"))
+    monkeypatch.setattr(sources, "_yt_metadata", lambda vid: {"duration": 601, "title": "T"})
+    with pytest.raises(sources.VideoTooLong):
+        asyncio.run(sources.resolve("youtube", "abcdefghijX"))
+
+
+def test_default_max_seconds_is_600(monkeypatch):
+    from backend.app.config import Settings
+
+    monkeypatch.delenv("YT_MAX_SECONDS", raising=False)
+    assert Settings().yt_max_seconds == 600.0

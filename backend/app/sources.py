@@ -22,6 +22,8 @@ _builtin_id = id  # `id` se sombrea en los parámetros de las funciones
 
 _LOCAL_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 _YT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+# Valor especial de YT_ALLOWLIST: permite cualquier vídeo (solo para demos locales).
+ALLOW_ANY = "*"
 # YouTube ya casi no ofrece MP4 con audio: vídeo H.264 <=360p + audio m4a, unidos por ffmpeg.
 _YT_FORMAT = ("bv*[height<=360][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=360]+ba"
               "/b[height<=360]/b")
@@ -134,8 +136,13 @@ async def _do_youtube(id: str) -> VideoInfo:
     return VideoInfo(video_id=f"yt-{id}", path=dest, duration=duration, title=meta.get("title"))
 
 
+def allowed(video_id: str) -> bool:
+    """True si el id está en `YT_ALLOWLIST` o si la lista contiene `*` (cualquier vídeo)."""
+    return ALLOW_ANY in settings.yt_allowlist or video_id in settings.yt_allowlist
+
+
 async def _resolve_youtube(id: str) -> VideoInfo:
-    if not _YT_ID_RE.match(id) or id not in settings.yt_allowlist:
+    if not _YT_ID_RE.match(id) or not allowed(id):
         raise VideoNotAllowed(f"id no permitido: {id!r}")
     key = (_builtin_id(asyncio.get_running_loop()), id)
     fut = _inflight.get(key)
