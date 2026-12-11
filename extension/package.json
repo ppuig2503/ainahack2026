@@ -1,0 +1,18 @@
+{
+  "name": "descriu-extension",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "pretest": "npm ci --no-audit --fund=false && playwright install chromium && uv venv --allow-existing --python 3.13 .test-venv && uv pip install --python .test-venv -r mock/requirements.txt",
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.11.1",
+    "@dataiku/uv": "0.12.0",
+    "@playwright/test": "1.58.2",
+    "ws": "8.18.3"
+  }
+}

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ca">
+<head>
+  <meta charset="utf-8">
+  <title>Descriu</title>
+  <link rel="stylesheet" href="popup.css">
+  <script defer src="protocol.js"></script>
+  <script defer src="popup.js"></script>
+</head>
+<body>
+  <main>
+    <h1 data-msg="name"></h1>
+    <label class="check"><input id="enabled" type="checkbox"><span data-msg="enabled"></span></label>
+    <label for="mode" data-msg="modeLabel"></label>
+    <select id="mode"><option value="duck" data-msg="duck"></option><option value="pause" data-msg="pause"></option></select>
+    <label for="output" data-msg="output"></label>
+    <select id="output"><option value="voice" data-msg="voice"></option><option value="reader" data-msg="reader"></option><option value="both" data-msg="both"></option></select>
+    <label for="volume"><span data-msg="volume"></span> <span id="volumeValue"></span></label>
+    <input id="volume" type="range" min="0" max="100">
+    <label for="duckLevel"><span data-msg="duckLevel"></span> <span id="duckLevelValue"></span></label>
+    <input id="duckLevel" type="range" min="10" max="50">
+    <label for="backend" data-msg="backend"></label>
+    <input id="backend" type="url" required aria-describedby="hint backendError">
+    <small id="hint" data-msg="backendHint"></small>
+    <span id="backendError" role="status"></span>
+    <label class="check"><input id="showText" type="checkbox"><span data-msg="showText"></span></label>
+  </main>
+</body>
+</html>
