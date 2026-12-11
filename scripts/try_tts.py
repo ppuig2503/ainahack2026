@@ -18,7 +18,7 @@ from backend.app.pipeline.tts import speak
 from backend.app.pipeline.vision import describe, extract_frames
 from backend.app.pipeline.write import budget_words, write
 
-VIDEOS = ("merli.mp4", "pa_negre.mp4")
+VIDEOS = ("merli.mp4", "plats_bruts.mp4")
 DEFAULT_MAX_GAPS = 3
 OUT_DIR = settings.cache_dir / "try_tts"
 
