@@ -62,7 +62,10 @@
           break;
         case "complete": announce(label("ready"), true); break;
         case "reconnecting": announce(label("retry"), true); break;
-        case "error": announce(m.message, true); break;
+        case "error":
+          announce(m.message, true);
+          if (!m.retryable) disconnect();
+          break;
       }
     });
     current.onDisconnect.addListener(() => {
