@@ -41,3 +41,60 @@ Para reproducir la prueba, extraer cada pista con ffmpeg (`-vn -ac 1 -ar
 16000`) y llamar a `backend.app.clients.aina.transcribe` con la ruta WAV y
 `language="es"` o `language="en"`, respectivamente. Los clips y sus licencias
 están documentados en [data/videos/README.md](../data/videos/README.md).
+
+## Pipeline completo (T16)
+
+Medición del 2026-12-11 con las APIs reales. MAX_CONCURRENCY = 4.
+
+### merli
+
+| Paso | Suma (s) | Máx. por hueco (s) |
+|---|---:|---:|
+| ingest | 0.68 | - |
+| gaps | 1.23 | - |
+| transcribe | 3.67 | - |
+| vision | 5.70 | 5.70 |
+| decide | 0.88 | 0.88 |
+| write | 1.54 | 1.54 |
+| speak | 1.49 | 1.49 |
+
+- Total (pared): 14.26 s ✅ (límite 90 s)
+- Huecos: 1; segmentos: 1
+- Caché: 0.002 s ✅ (límite 1 s)
+- Resultado: ✅
+
+### pa_negre
+
+| Paso | Suma (s) | Máx. por hueco (s) |
+|---|---:|---:|
+| ingest | 0.51 | - |
+| gaps | 0.27 | - |
+| transcribe | 5.56 | - |
+| vision | 82.57 | 39.54 |
+| decide | 2.64 | 0.81 |
+| write | 3.43 | 2.64 |
+| speak | 5.20 | 3.44 |
+
+- Total (pared): 51.77 s ✅ (límite 90 s)
+- Huecos: 4; segmentos: 3
+- Caché: 0.001 s ✅ (límite 1 s)
+- Resultado: ✅
+
+### plats_bruts
+
+| Paso | Suma (s) | Máx. por hueco (s) |
+|---|---:|---:|
+| ingest | 0.50 | - |
+| gaps | 0.22 | - |
+| transcribe | 4.56 | - |
+| vision | 30.46 | 15.67 |
+| decide | 2.18 | 0.98 |
+| write | 8.61 | 3.99 |
+| speak | 10.34 | 4.71 |
+
+- Total (pared): 30.70 s ✅ (límite 90 s)
+- Huecos: 3; segmentos: 3
+- Caché: 0.001 s ✅ (límite 1 s)
+- Resultado: ✅
+
+Nota: la suma de tiempos por paso supera el tiempo de pared porque los huecos se procesan en paralelo (hasta MAX_CONCURRENCY a la vez); `decide` se ejecuta en secuencia, hueco a hueco, porque depende de la descripción previa.
