@@ -15,7 +15,7 @@ from backend.app.pipeline.gaps import find_gaps
 from backend.app.pipeline.ingest import ingest
 from backend.app.pipeline.vision import describe, extract_frames
 
-VIDEOS = ("merli.mp4", "pa_negre.mp4")
+VIDEOS = ("merli.mp4", "plats_bruts.mp4")
 DEFAULT_MAX_GAPS = 3
 
 

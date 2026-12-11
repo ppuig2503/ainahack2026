@@ -160,7 +160,7 @@ def test_api_routes():
     r = client.get("/media/merli/video.mp4")
     assert r.status_code == 200 and r.headers["content-type"] == "video/mp4"
     assert client.get("/media/no_existeix/video.mp4").status_code == 404
-    assert {v["id"] for v in client.get("/videos").json()} >= {"merli", "pa_negre", "plats_bruts"}
+    assert {v["id"] for v in client.get("/videos").json()} >= {"merli", "plats_bruts"}
 
 
 def test_empty_write_skips_speak(video, tmp_path):

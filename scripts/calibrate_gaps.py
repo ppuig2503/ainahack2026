@@ -22,7 +22,7 @@ from backend.app.pipeline.gaps import detect_speech
 from backend.app.pipeline.ingest import ingest
 from backend.app.pipeline.orchestrator import Steps, default_steps, process
 
-VIDEOS = ("merli", "pa_negre", "plats_bruts")
+VIDEOS = ("merli", "plats_bruts")
 THRESHOLDS = (2.0, 1.5, 1.2)
 VIDEO_DIR = ROOT / "data" / "videos"
 DOC = ROOT / "docs" / "calibracion.md"
