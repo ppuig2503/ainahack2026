@@ -170,3 +170,15 @@ def test_pause_end_clamped_to_next_gap_in_next_chunk(tmp_path):
     assert res.status == "done"
     assert [(s.id, s.start, s.end) for s in res.segments] == [("ad-10.00", 10.0, 20.0), ("ad-28.00", 28.0, 31.0)]
     assert json.loads((tmp_path / "fake" / "chunks" / "0.json").read_text())["status"] == "done"
+
+
+def test_tiny_tail_joins_last_chunk(tmp_path):
+    from backend.app.chunks import Prepared
+    from backend.app.pipeline.ingest import IngestResult
+
+    ing = IngestResult("v", tmp_path / "v.mp4", tmp_path / "a.wav", 180.001, [])
+    prep = Prepared("v", tmp_path / "v.mp4", 180.001, ing, [], "", 30.0)
+    assert prep.n_chunks == 6 and prep.chunk_range(5) == (150.0, 180.001)
+    assert prep.chunk_of(180.0) == 5
+    prep2 = Prepared("v", tmp_path / "v.mp4", 181.0, ing, [], "", 30.0)
+    assert prep2.n_chunks == 7

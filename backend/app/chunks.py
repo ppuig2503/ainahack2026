@@ -39,6 +39,7 @@ from .schemas import StreamSegment, stream_segment_id
 log = logging.getLogger("descriu.chunks")
 
 PREPARED_VERSION = 1
+TAIL_TOLERANCE = 0.5  # s
 _STAGES = ("vision", "decide", "write", "speak")
 
 
@@ -56,12 +57,15 @@ class Prepared:
     n_chunks: int = field(init=False)
 
     def __post_init__(self) -> None:
-        self.n_chunks = max(1, math.ceil(self.duration / self.chunk_seconds))
+        # Un resto final de menos de TAIL_TOLERANCE s se une al último trozo (p. ej. 180,001 s
+        # no debe crear un trozo de 0,001 s).
+        self.n_chunks = max(1, math.ceil(self.duration / self.chunk_seconds - TAIL_TOLERANCE / self.chunk_seconds))
         self._starts = [g.start for g in self.gaps]
 
     def chunk_range(self, n: int) -> tuple[float, float]:
         """Intervalo [start, end) del trozo n; el final se recorta a la duración."""
-        return n * self.chunk_seconds, min((n + 1) * self.chunk_seconds, self.duration)
+        end = self.duration if n == self.n_chunks - 1 else min((n + 1) * self.chunk_seconds, self.duration)
+        return n * self.chunk_seconds, end
 
     def chunk_of(self, t: float) -> int:
         """Trozo que contiene el instante t (acotado a los trozos existentes)."""
@@ -201,7 +205,8 @@ async def prepare(video_id: str, video_path: str | Path, *, min_gap: float = MIN
 def params(prep: Prepared, steps: Steps, min_gap: float) -> dict[str, Any]:
     """Parámetros que invalidan la caché de los trozos."""
     return _norm({"video": cache.fingerprint(prep.video_path), "min_gap": min_gap, "stubbed": steps.stubbed,
-                  "pipeline_version": PIPELINE_VERSION, "chunk_seconds": prep.chunk_seconds})
+                  "pipeline_version": PIPELINE_VERSION, "chunk_seconds": prep.chunk_seconds,
+                  "context": bool(prep.context)})
 
 
 # --- trozos --------------------------------------------------------------------

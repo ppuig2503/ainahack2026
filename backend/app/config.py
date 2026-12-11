@@ -122,6 +122,10 @@ class Settings:
     # Pasos totalmente simulados en el streaming (sin red ni claves): STREAM_OFFLINE=1.
     stream_offline: bool = field(
         default_factory=lambda: _env("STREAM_OFFLINE").lower() in ("1", "true", "yes"))
+    # Whisper del vídeo entero como contexto de la visión: bloquea el arranque (20-100 s
+    # medidos), así que en streaming está desactivado salvo STREAM_TRANSCRIBE=1.
+    stream_transcribe: bool = field(
+        default_factory=lambda: _env("STREAM_TRANSCRIBE").lower() in ("1", "true", "yes"))
 
     @property
     def has_aina_key(self) -> bool:

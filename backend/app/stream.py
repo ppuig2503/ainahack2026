@@ -10,6 +10,7 @@ mensajes del cliente (así no se pierde ninguna posición) y el bucle principal 
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import logging
 import math
@@ -38,7 +39,10 @@ _REASONS = ("tick", "seek", "play", "pause", "rate")
 
 def _steps() -> Steps:
     """Pasos del pipeline: simulados si `STREAM_OFFLINE`, reales si no."""
-    return offline_steps() if settings.stream_offline else default_steps()
+    steps = offline_steps() if settings.stream_offline else default_steps()
+    if not settings.stream_transcribe:
+        steps = dataclasses.replace(steps, transcribe=None)  # ver STREAM_TRANSCRIBE
+    return steps
 
 
 def _cache_dir():
