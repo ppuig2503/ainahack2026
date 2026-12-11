@@ -6,6 +6,10 @@
 
 CatDecide responde cuatro preguntas sobre el `estat` (JSON); `apply_rules` las
 convierte en una Decision sin red, de modo que las reglas se prueban aparte.
+
+Reglas: solo la certeza de `aporta` dispara revisión (si es dudosa, se describe
+y se marca review); la pausa exige `pausa` cierta con su propio umbral de
+confianza (DECIDE_PAUSE_MIN_CONFIDENCE) e importancia máxima.
 """
 
 from __future__ import annotations
@@ -20,6 +24,7 @@ from backend.app.clients.aina import DecideAnswer, DecideQuestion
 from backend.app.config import (
     DECIDE_LONG_GAP_SECONDS,
     DECIDE_MIN_CONFIDENCE,
+    DECIDE_PAUSE_MIN_CONFIDENCE,
     DECIDE_SHORT_GAP_SECONDS,
 )
 from backend.app.pipeline.gaps import Gap
@@ -109,6 +114,13 @@ def _is_true(answer: DecideAnswer) -> bool:
     return _is_sure(answer) and answer["choice"] == "true"
 
 
+def _wants_pause(answer: DecideAnswer) -> bool:
+    """La confianza de pausa ronda 0.6-0.7: umbral propio, más bajo."""
+    if answer["choice"] != "true":
+        return False
+    return answer["decided"] or answer["confidence"] >= DECIDE_PAUSE_MIN_CONFIDENCE
+
+
 def _low_importance_fits(gap: Gap, prev: PrevDescription | None) -> bool:
     """Una descripción poco importante solo cabe en un hueco largo y sin otra cerca."""
     if gap.duration < DECIDE_SHORT_GAP_SECONDS:
@@ -131,9 +143,9 @@ def apply_rules(answers: dict[str, DecideAnswer], gap: Gap,
     if missing:
         raise KeyError(f"CatDecide no ha respost: {', '.join(missing)}")
     importance = int(answers["importancia"]["choice"])
-    review = not all(_is_sure(answers[key]) for key in QUESTIONS)
+    review = not _is_sure(answers["aporta"])
     describe = review or _should_describe(answers["aporta"], importance, gap, prev)
-    pause = _is_true(answers["pausa"]) and importance == MAX_IMPORTANCE
+    pause = _wants_pause(answers["pausa"]) and importance == MAX_IMPORTANCE
     return Decision(
         describe=describe,
         review=review,

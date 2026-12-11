@@ -52,29 +52,31 @@ class ApplyRulesTests(unittest.TestCase):
         self.assertTrue(d.describe)
         self.assertTrue(apply_rules(answers(importancia="0"), make_gap(duration=6.0), None).describe)
 
-    def test_undecided_forces_describe_and_review(self):
+    def test_undecided_aporta_forces_describe_and_review(self):
         d = apply_rules(answers(aporta="false", undecided=("aporta",), undecided_conf=0.5), make_gap(), None)
         self.assertTrue(d.describe)
         self.assertTrue(d.review)
-        d = apply_rules(answers(importancia="0", undecided=("tipo",), undecided_conf=0.5),
-                        make_gap(duration=1.0), None)
-        self.assertTrue(d.describe and d.review)
+
+    def test_undecided_others_do_not_review(self):
+        for key in ("importancia", "tipo", "pausa"):
+            d = apply_rules(answers(undecided=(key,), undecided_conf=0.5), make_gap(), None)
+            self.assertFalse(d.review, key)
 
     def test_undecided_but_confident_counts_as_sure(self):
-        d = apply_rules(answers(aporta="false", undecided=("aporta", "tipo"), undecided_conf=0.96),
+        d = apply_rules(answers(aporta="false", undecided=("aporta",), undecided_conf=0.96),
                         make_gap(), None)
         self.assertFalse(d.review)
         self.assertFalse(d.describe)
-        d = apply_rules(answers(importancia="3", pausa="true", undecided=("pausa",), undecided_conf=0.9),
-                        make_gap(), None)
-        self.assertEqual(d.mode, "pause")
 
-    def test_pause_needs_all_conditions(self):
+    def test_pause_threshold_and_conditions(self):
+        def mode(importancia="3", pausa="true", conf=0.65):
+            a = answers(importancia=importancia, pausa=pausa, undecided=("pausa",), undecided_conf=conf)
+            return apply_rules(a, make_gap(), None).mode
+        self.assertEqual(mode(conf=0.65), "pause")
+        self.assertEqual(mode(conf=0.55), "duck")
+        self.assertEqual(mode(importancia="2"), "duck")
+        self.assertEqual(mode(pausa="false"), "duck")
         self.assertEqual(apply_rules(answers(importancia="3", pausa="true"), make_gap(), None).mode, "pause")
-        self.assertEqual(apply_rules(answers(importancia="2", pausa="true"), make_gap(), None).mode, "duck")
-        self.assertEqual(apply_rules(answers(importancia="3", pausa="false"), make_gap(), None).mode, "duck")
-        undecided = answers(importancia="3", pausa="true", undecided=("pausa",), undecided_conf=0.5)
-        self.assertEqual(apply_rules(undecided, make_gap(), None).mode, "duck")
 
     def test_fields_are_copied(self):
         d = apply_rules(answers(importancia="3", tipo="text", conf=0.77), make_gap(), None)

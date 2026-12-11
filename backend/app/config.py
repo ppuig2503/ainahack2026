@@ -52,6 +52,8 @@ DECIDE_LONG_GAP_SECONDS: float = 10.0
 # Confianza a partir de la cual se da por buena una respuesta de CatDecide;
 # T17 la calibra (el `decided` propio de CatDecide es demasiado estricto).
 DECIDE_MIN_CONFIDENCE: float = 0.8
+# Umbral propio de pausa: su confianza cae en ~0.6-0.7; T17 lo calibra.
+DECIDE_PAUSE_MIN_CONFIDENCE: float = 0.6
 # Volumen del vídeo durante una descripción en modo "duck" (lo aplica el reproductor).
 DUCK_VOLUME: float = 0.25
 # Speed máximo de Matxa antes de acortar el texto (T13).
