@@ -42,8 +42,8 @@ def _env_int(name: str, default: int) -> int:
 
 # --- Constantes del pipeline (las ajustan T6, T11 y T17) -------------------
 
-# Palabras por segundo de Matxa a speed 1.0 (T6 la mide y la fija aquí).
-WORDS_PER_SECOND: float = 2.5
+# Matxa, voz 2 a speed 1.0: 96 palabras / 34,69 s; ver docs/latencias.md.
+WORDS_PER_SECOND: float = 2.77
 # Duración mínima de un hueco sin voz para describirlo (T17 la calibra).
 MIN_GAP_SECONDS: float = 2.0
 # Umbrales de decisión de T11 (hueco corto / largo, en segundos).
