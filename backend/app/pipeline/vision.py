@@ -12,7 +12,7 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from ..clients.gemini import describe_images
-from ..config import settings
+from ..config import MIN_ON_SCREEN_LETTERS, settings
 from .gaps import Gap
 
 MAX_FRAME_WIDTH = 768
@@ -86,8 +86,11 @@ def build_prompt(has_prev_shot: bool, context: str = "") -> str:
         "Do not interpret emotions or intentions and do not anticipate what happens next.",
         "Never identify or name people by their face; use neutral descriptions"
         ' such as "a woman" or "a man with a hat".',
-        "Copy any legible on-screen text literally into on_screen_text"
-        " (empty string if there is none).",
+        "Copy into on_screen_text ONLY prominent text meant to be read by the"
+        " viewer (title cards, credits, captions, large signs or screens that"
+        " are the focus of the shot), verbatim and only complete, fully legible"
+        " words; ignore background writing (chalkboards, posters, labels,"
+        " clothing) and partially visible or cut-off words; empty string if none.",
     ]
     if has_prev_shot:
         lines.append(
@@ -102,11 +105,22 @@ def build_prompt(has_prev_shot: bool, context: str = "") -> str:
     return "\n".join(lines)
 
 
+def clean_on_screen_text(text: str) -> str:
+    """Colapsa espacios; vacío si tiene menos de MIN_ON_SCREEN_LETTERS letras."""
+    collapsed = " ".join((text or "").split())
+    if sum(c.isalpha() for c in collapsed) < MIN_ON_SCREEN_LETTERS:
+        return ""
+    return collapsed
+
+
 def describe(gap: Gap, frames: list[Path], context: str = "") -> VisionResult:
     """Describe el hueco con Gemini (modelo de `settings.gemini_model`)."""
     prompt = build_prompt(gap.prev_shot is not None, context)
     raw = describe_images(frames, prompt, response_schema=RESPONSE_SCHEMA)
     try:
-        return VisionResult.model_validate_json(raw)
+        result = VisionResult.model_validate_json(raw)
     except ValueError as exc:  # pydantic ValidationError hereda de ValueError
         raise ValueError(f"Respuesta de Gemini no válida: {raw[:300]!r}") from exc
+    return result.model_copy(
+        update={"on_screen_text": clean_on_screen_text(result.on_screen_text)}
+    )
