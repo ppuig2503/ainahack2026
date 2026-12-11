@@ -71,6 +71,11 @@ TTS_SILENCE_DB: float = -40.0
 TTS_SILENCE_PAD_MS: int = 50
 
 
+def _env_set(name: str) -> frozenset[str]:
+    """Lista separada por comas -> conjunto (sin espacios ni entradas vacías)."""
+    return frozenset(x.strip() for x in os.getenv(name, "").split(",") if x.strip())
+
+
 @dataclass(frozen=True)
 class Settings:
     # AINA (API compatible con OpenAI)
@@ -105,6 +110,22 @@ class Settings:
     videos_dir: Path = field(default_factory=lambda: ROOT_DIR / _env("VIDEOS_DIR", default="data/videos"))
     cache_dir: Path = field(default_factory=lambda: ROOT_DIR / _env("CACHE_DIR", default="data/cache"))
     frontend_dir: Path = ROOT_DIR / "frontend"
+
+    # Streaming (fase 2): vacío = ningún vídeo de YouTube permitido
+    yt_allowlist: frozenset[str] = field(default_factory=lambda: _env_set("YT_ALLOWLIST"))
+    yt_max_seconds: float = field(default_factory=lambda: _env_float("YT_MAX_SECONDS", 600.0))
+    # Duración de cada trozo que se procesa por adelantado y segundos de colchón objetivo.
+    chunk_seconds: float = field(default_factory=lambda: _env_float("CHUNK_SECONDS", 30.0))
+    buffer_target: float = field(default_factory=lambda: _env_float("BUFFER_TARGET", 60.0))
+    # Trozos que se procesan a la vez por vídeo (el planificador de streaming).
+    stream_workers: int = field(default_factory=lambda: _env_int("STREAM_WORKERS", 2))
+    # Pasos totalmente simulados en el streaming (sin red ni claves): STREAM_OFFLINE=1.
+    stream_offline: bool = field(
+        default_factory=lambda: _env("STREAM_OFFLINE").lower() in ("1", "true", "yes"))
+    # Whisper del vídeo entero como contexto de la visión: bloquea el arranque (20-100 s
+    # medidos), así que en streaming está desactivado salvo STREAM_TRANSCRIBE=1.
+    stream_transcribe: bool = field(
+        default_factory=lambda: _env("STREAM_TRANSCRIBE").lower() in ("1", "true", "yes"))
 
     @property
     def has_aina_key(self) -> bool:
