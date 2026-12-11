@@ -17,7 +17,7 @@ Dos fragmentos de ficción en catalán descargados de YouTube (máxima calidad d
   - 35,8 – 38,5 s (2,8 s)
   - 46,6 – 48,7 s (2,0 s)
   - 48,9 – 53,2 s (4,3 s)
-- **Merlí:** casi todo es diálogo; el único hueco de 2 s o más está al final (54,0 – 56,7 s, 2,9 s). Sirve para probar el modo extendido (pausar el vídeo para describir).
+- **Merlí:** casi todo es diálogo; el único hueco de 2 s o más está al final (53,8 – 56,7 s, 2,9 s). Sirve para probar el modo extendido (pausar el vídeo para describir).
 - **Idioma:** diálogo en catalán (versión original); no verificado con transcripción.
 
 ## Derechos
