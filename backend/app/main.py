@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import cache
+from . import cache, stream
 from .config import settings
 from .pipeline.orchestrator import process
 from .schemas import Manifest
@@ -108,6 +108,9 @@ def media_video(video_id: str) -> FileResponse:
     """Vídeo original; se declara antes del montaje /media para que tenga prioridad."""
     return FileResponse(find_video(video_id), media_type="video/mp4")
 
+
+# WebSocket de streaming (fase 2): antes de los montajes, o el de "/" lo taparía.
+app.include_router(stream.router)
 
 # Audios y vídeos generados (T14 decide la estructura dentro de la caché).
 settings.cache_dir.mkdir(parents=True, exist_ok=True)

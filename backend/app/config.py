@@ -119,6 +119,9 @@ class Settings:
     buffer_target: float = field(default_factory=lambda: _env_float("BUFFER_TARGET", 60.0))
     # Trozos que se procesan a la vez por vídeo (el planificador de streaming).
     stream_workers: int = field(default_factory=lambda: _env_int("STREAM_WORKERS", 2))
+    # Pasos totalmente simulados en el streaming (sin red ni claves): STREAM_OFFLINE=1.
+    stream_offline: bool = field(
+        default_factory=lambda: _env("STREAM_OFFLINE").lower() in ("1", "true", "yes"))
 
     @property
     def has_aina_key(self) -> bool:
