@@ -12,7 +12,7 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from ..clients.gemini import describe_images
-from ..config import MIN_ON_SCREEN_LETTERS, settings
+from ..config import MIN_ON_SCREEN_LETTERS, OPENING_FRAME_WINDOW_SECONDS, settings
 from .gaps import Gap
 
 MAX_FRAME_WIDTH = 768
@@ -34,8 +34,16 @@ class VisionResult(BaseModel):
     on_screen_text: str = ""
 
 
+def _opening_frame_times(gap: Gap) -> list[float]:
+    """Fotogramas del primer plano (no del span, que puede ser minúsculo)."""
+    window = min(gap.shot.end - gap.shot.start, OPENING_FRAME_WINDOW_SECONDS)
+    return [gap.shot.start + window * f for f in GAP_FRAME_FRACTIONS]
+
+
 def _frame_times(gap: Gap) -> list[float]:
     """Instantes a extraer: 1/3 y 2/3 del hueco y, si existe, medio del plano previo."""
+    if gap.opening:
+        return _opening_frame_times(gap)
     duration = gap.end - gap.start
     times = [gap.start + duration * f for f in GAP_FRAME_FRACTIONS]
     if gap.prev_shot is not None:
@@ -77,7 +85,7 @@ def extract_frames(video: Path, gap: Gap, out_dir: Path | None = None) -> list[P
     return paths
 
 
-def build_prompt(has_prev_shot: bool, context: str = "") -> str:
+def build_prompt(has_prev_shot: bool, context: str = "", opening: bool = False) -> str:
     """Prompt en inglés para Gemini."""
     lines = [
         "You are an audio-description assistant for blind and low-vision viewers.",
@@ -92,6 +100,12 @@ def build_prompt(has_prev_shot: bool, context: str = "") -> str:
         " words; ignore background writing (chalkboards, posters, labels,"
         " clothing) and partially visible or cut-off words; empty string if none.",
     ]
+    if opening:
+        lines.append(
+            "These images are the very beginning of the video. Give an establishing"
+            " description: the place, the time of day if visible, who is there"
+            " (people by appearance only, never identified) and any prominent title text."
+        )
     if has_prev_shot:
         lines.append(
             "The last image is the previous shot: use it only to know what is new. Describe only the current shot (the other images); never describe the previous shot."
@@ -115,7 +129,7 @@ def clean_on_screen_text(text: str) -> str:
 
 def describe(gap: Gap, frames: list[Path], context: str = "") -> VisionResult:
     """Describe el hueco con Gemini (modelo de `settings.gemini_model`)."""
-    prompt = build_prompt(gap.prev_shot is not None, context)
+    prompt = build_prompt(gap.prev_shot is not None, context, gap.opening)
     raw = describe_images(frames, prompt, response_schema=RESPONSE_SCHEMA)
     try:
         result = VisionResult.model_validate_json(raw)

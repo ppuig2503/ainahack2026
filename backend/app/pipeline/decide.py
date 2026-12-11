@@ -47,6 +47,7 @@ class Decision(BaseModel):
     confidence: float
     importance: int
     tipo: str
+    opening: bool = False  # la descripción inicial se redacta con otro prompt
 
 
 QUESTIONS: dict[str, DecideQuestion] = {

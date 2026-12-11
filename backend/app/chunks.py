@@ -33,12 +33,13 @@ from .config import MIN_GAP_SECONDS, settings
 from .pipeline.decide import PrevDescription
 from .pipeline.gaps import Gap, find_gaps
 from .pipeline.ingest import IngestResult, Shot, ingest
+from .pipeline.opening import add_opening
 from .pipeline.orchestrator import PIPELINE_VERSION, Steps, _call, process_gaps
 from .schemas import StreamSegment, stream_segment_id
 
 log = logging.getLogger("descriu.chunks")
 
-PREPARED_VERSION = 1
+PREPARED_VERSION = 2  # 2: huecos con apertura
 TAIL_TOLERANCE = 0.5  # s
 _STAGES = ("vision", "decide", "write", "speak")
 
@@ -137,11 +138,12 @@ def _shot_from(d: dict | None) -> Shot | None:
 
 def _gap_to(g: Gap) -> dict:
     return {"start": g.start, "end": g.end, "shot": _shot_to(g.shot), "prev_shot": _shot_to(g.prev_shot),
-            "shot_index": g.shot_index}
+            "shot_index": g.shot_index, "opening": g.opening}
 
 
 def _gap_from(d: dict) -> Gap:
-    return Gap(d["start"], d["end"], _shot_from(d["shot"]), _shot_from(d["prev_shot"]), d["shot_index"])
+    return Gap(d["start"], d["end"], _shot_from(d["shot"]), _shot_from(d["prev_shot"]), d["shot_index"],
+               d.get("opening", False))
 
 
 def _prepared_key(video_path: Path, min_gap: float, steps: Steps) -> dict[str, Any]:
@@ -193,7 +195,7 @@ async def prepare(video_id: str, video_path: str | Path, *, min_gap: float = MIN
             _call("gaps", find_gaps, ing.audio_path, ing.shots, min_gap, ing.duration, timing=totals),
             transcribe(),
         )
-        gaps = list(gaps)
+        gaps = add_opening(list(gaps), ing)
         log.info("%s: preparado, %d huecos (min_gap=%.1f s)", video_id, len(gaps), min_gap)
         _write_json(_dir(video_id, cache_dir) / "prepared.json", {
             "key": key, "duration": ing.duration, "audio_path": str(ing.audio_path),

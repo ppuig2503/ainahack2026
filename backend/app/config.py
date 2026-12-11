@@ -54,6 +54,14 @@ DECIDE_LONG_GAP_SECONDS: float = 10.0
 DECIDE_MIN_CONFIDENCE: float = 0.8
 # Umbral propio de pausa: su confianza cae en ~0.6-0.7; T17 lo calibra.
 DECIDE_PAUSE_MIN_CONFIDENCE: float = 0.6
+# Descripción inicial: un hueco que empieza antes de OPENING_MERGE_SECONDS se convierte en la
+# apertura; si no, se inserta una apertura de OPENING_SPAN_SECONDS en t=0.
+OPENING_MERGE_SECONDS: float = 1.0
+OPENING_SPAN_SECONDS: float = 0.5
+OPENING_MAX_WORDS: int = 15
+OPENING_MIN_SCENE_WORDS: int = 4  # menos que esto: solo se locuta el texto en pantalla
+# Los fotogramas de la apertura se toman de los primeros segundos del primer plano.
+OPENING_FRAME_WINDOW_SECONDS: float = 3.0
 # Volumen del vídeo durante una descripción en modo "duck" (lo aplica el reproductor).
 DUCK_VOLUME: float = 0.25
 # Presupuesto de palabras en modo pausa (el vídeo está parado) y tokens máximos de T12.

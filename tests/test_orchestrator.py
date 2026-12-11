@@ -29,6 +29,7 @@ def video(tmp_path, monkeypatch):
                                                                        DURATION, SHOTS))
     monkeypatch.setattr(orch, "find_gaps", lambda wav, shots, min_gap, duration: list(GAPS))
     monkeypatch.setattr(orch, "BACKOFF", 0.0)
+    monkeypatch.setattr(orch, "add_opening", lambda gaps, ing: gaps)  # la apertura se prueba en test_opening
     return path
 
 

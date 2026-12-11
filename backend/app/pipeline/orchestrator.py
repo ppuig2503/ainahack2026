@@ -28,12 +28,13 @@ from typing import Any, Callable
 from .. import cache
 from ..clients.aina import MissingAinaKeyError
 from ..clients.gemini import MissingGeminiKeyError
-from ..config import MIN_GAP_SECONDS, settings
+from ..config import MIN_GAP_SECONDS, OPENING_MAX_WORDS, settings
 from ..schemas import Manifest, Segment
 from . import stubs
 from .decide import Decision, PrevDescription
 from .gaps import Gap, find_gaps
 from .ingest import ingest
+from .opening import add_opening, opening_decision
 from .vision import VisionResult
 from .write import budget_words
 
@@ -171,7 +172,8 @@ async def _run(video_path: Path, min_gap: float, steps: Steps,
         _call("gaps", find_gaps, ing.audio_path, ing.shots, min_gap, ing.duration, timing=totals),
         transcribe(),
     )
-    log.info("%s: %d huecos (min_gap=%.1f s)", ing.video_id, len(gaps), min_gap)
+    gaps = add_opening(list(gaps), ing)
+    log.info("%s: %d huecos con apertura (min_gap=%.1f s)", ing.video_id, len(gaps), min_gap)
 
     results, per_gap = await process_gaps(ing, gaps, steps, context, cache_dir=cache_dir)
     segments = _build_segments(results, ing.video_id, ing.duration, out_dir)
@@ -240,6 +242,8 @@ async def _decide(steps: Steps, gap: Gap, vis: VisionResult, context: str,
                   prev: PrevDescription | None, timing: dict[str, float], fallback: list[bool],
                   i: int) -> Decision:
     """Decisión de un hueco; si falla se usa el stub y se marca para revisión."""
+    if gap.opening:
+        return opening_decision()
     try:
         dec = await _call("decide", steps.decide, gap, vis, context, prev, timing=timing)
     except Exception as exc:  # noqa: BLE001
@@ -254,7 +258,7 @@ async def _decide(steps: Steps, gap: Gap, vis: VisionResult, context: str,
 async def _write_speak(steps: Steps, gap: Gap, vis: VisionResult, dec: Decision,
                        timing: dict[str, float], i: int) -> tuple[Gap, str, Any, Decision] | None:
     """Redacta y locuta; el texto devuelto es el realmente locutado (puede venir acortado)."""
-    budget = budget_words(gap, dec.mode)
+    budget = OPENING_MAX_WORDS if dec.opening else budget_words(gap, dec.mode)
     max_seconds = gap.duration if dec.mode == "duck" else None
     try:
         text = await _call("write", steps.write, vis, dec, budget, timing=timing)

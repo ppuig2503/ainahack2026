@@ -55,6 +55,7 @@ class Gap:
     shot: Shot
     prev_shot: Shot | None
     shot_index: int
+    opening: bool = False  # descripción inicial (t=0), ver pipeline/opening.py
 
     @property
     def duration(self) -> float:

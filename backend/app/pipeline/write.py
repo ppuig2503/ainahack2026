@@ -15,6 +15,7 @@ import re
 
 from backend.app.clients import aina
 from backend.app.config import (
+    OPENING_MIN_SCENE_WORDS,
     PAUSE_MAX_WORDS,
     WORDS_PER_SECOND,
     WRITE_MAX_SHORTEN_TRIES,
@@ -120,8 +121,38 @@ def mentions_text_without_content(vision: VisionResult) -> bool:
     return not vision.on_screen_text.strip() and _describes_text(vision.description)
 
 
+def _opening_prompt(vision: VisionResult, budget_words: int) -> list[dict]:
+    target = max(1, budget_words - WRITE_WORD_MARGIN)
+    user = (
+        f"Descripció de l'escena (en anglès): {vision.description}\n"
+        "Situa l'espectador: on som i qui hi ha. "
+        f"Escriu l'audiodescripció en català amb unes {target} paraules; "
+        f"el màxim absolut és {budget_words} paraules. Usa només fets de la descripció."
+    )
+    return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
+
+
+def _write_opening(vision: VisionResult, budget_words: int) -> str:
+    """Apertura: escena + texto en pantalla literal si cabe; si no, solo el texto."""
+    literal = ""
+    if vision.on_screen_text.strip():
+        literal = clean("Apareix el text: " + " ".join(vision.on_screen_text.split()))
+        budget_words -= count_words(literal)
+        if budget_words < OPENING_MIN_SCENE_WORDS:
+            return literal
+    scene = clean(aina.chat(_opening_prompt(vision, budget_words),
+                            temperature=0.1, max_tokens=WRITE_MAX_TOKENS))
+    for _ in range(WRITE_MAX_SHORTEN_TRIES):
+        if count_words(scene) <= budget_words:
+            break
+        scene = shorten(scene, budget_words)
+    return f"{scene} {literal}".strip()
+
+
 def write(vision: VisionResult, decision: Decision, budget_words: int) -> str:
     """Redacta la frase en catalán; acorta con reintentos y, si no basta, recorta por frases."""
+    if decision.opening:
+        return _write_opening(vision, budget_words)
     if vision.on_screen_text.strip() and (
             decision.tipo == "text" or _describes_text(vision.description)):
         normalized = " ".join(vision.on_screen_text.split())
