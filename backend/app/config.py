@@ -117,6 +117,8 @@ class Settings:
     # Duración de cada trozo que se procesa por adelantado y segundos de colchón objetivo.
     chunk_seconds: float = field(default_factory=lambda: _env_float("CHUNK_SECONDS", 30.0))
     buffer_target: float = field(default_factory=lambda: _env_float("BUFFER_TARGET", 60.0))
+    # Trozos que se procesan a la vez por vídeo (el planificador de streaming).
+    stream_workers: int = field(default_factory=lambda: _env_int("STREAM_WORKERS", 2))
 
     @property
     def has_aina_key(self) -> bool:
