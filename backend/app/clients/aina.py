@@ -19,7 +19,7 @@ from typing import Any, Literal, NotRequired, TypedDict
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
-from openai import OpenAI
+from openai import OpenAI, Timeout
 
 from ..config import settings
 
@@ -36,7 +36,7 @@ def get_client() -> OpenAI:
     return OpenAI(
         base_url=settings.aina_base_url,
         api_key=settings.aina_api_key,
-        timeout=settings.aina_timeout,
+        timeout=Timeout(settings.aina_timeout, connect=settings.aina_connect_timeout),
         max_retries=settings.aina_max_retries,
     )
 
@@ -108,7 +108,7 @@ def decide(
             f"{settings.aina_base_url}/systemone", headers=auth_headers(),
             json={"model": model or settings.aina_decide_model,
                   "state": state, "questions": questions},
-            timeout=settings.aina_timeout,
+            timeout=(settings.aina_connect_timeout, settings.aina_timeout),
         )
         if response.status_code != 404:
             response.raise_for_status()

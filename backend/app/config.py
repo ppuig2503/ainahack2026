@@ -49,6 +49,9 @@ MIN_GAP_SECONDS: float = 2.0
 # Umbrales de decisión de T11 (hueco corto / largo, en segundos).
 DECIDE_SHORT_GAP_SECONDS: float = 4.0
 DECIDE_LONG_GAP_SECONDS: float = 10.0
+# Confianza a partir de la cual se da por buena una respuesta de CatDecide;
+# T17 la calibra (el `decided` propio de CatDecide es demasiado estricto).
+DECIDE_MIN_CONFIDENCE: float = 0.8
 # Volumen del vídeo durante una descripción en modo "duck" (lo aplica el reproductor).
 DUCK_VOLUME: float = 0.25
 # Speed máximo de Matxa antes de acortar el texto (T13).
@@ -73,6 +76,7 @@ class Settings:
         default_factory=lambda: _env("AINA_TRANSLATE_MODEL", default="salamandra-ta-7b")
     )
     aina_timeout: float = field(default_factory=lambda: _env_float("AINA_TIMEOUT", 180.0))
+    aina_connect_timeout: float = field(default_factory=lambda: _env_float("AINA_CONNECT_TIMEOUT", 10.0))
     aina_max_retries: int = field(default_factory=lambda: _env_int("AINA_MAX_RETRIES", 3))
 
     # Gemini (visión)

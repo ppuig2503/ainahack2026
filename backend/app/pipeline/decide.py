@@ -17,7 +17,11 @@ from pydantic import BaseModel
 
 from backend.app.clients import aina
 from backend.app.clients.aina import DecideAnswer, DecideQuestion
-from backend.app.config import DECIDE_LONG_GAP_SECONDS, DECIDE_SHORT_GAP_SECONDS
+from backend.app.config import (
+    DECIDE_LONG_GAP_SECONDS,
+    DECIDE_MIN_CONFIDENCE,
+    DECIDE_SHORT_GAP_SECONDS,
+)
 from backend.app.pipeline.gaps import Gap
 from backend.app.pipeline.vision import VisionResult
 
@@ -96,8 +100,13 @@ def build_state(gap: Gap, vision: VisionResult, context: str,
     )
 
 
+def _is_sure(answer: DecideAnswer) -> bool:
+    """CatDecide marca decided=False incluso con confianza alta: usamos la nuestra."""
+    return answer["decided"] or answer["confidence"] >= DECIDE_MIN_CONFIDENCE
+
+
 def _is_true(answer: DecideAnswer) -> bool:
-    return answer["decided"] and answer["choice"] == "true"
+    return _is_sure(answer) and answer["choice"] == "true"
 
 
 def _low_importance_fits(gap: Gap, prev: PrevDescription | None) -> bool:
@@ -109,7 +118,7 @@ def _low_importance_fits(gap: Gap, prev: PrevDescription | None) -> bool:
 
 def _should_describe(aporta: DecideAnswer, importance: int,
                      gap: Gap, prev: PrevDescription | None) -> bool:
-    if not aporta["decided"] or not _is_true(aporta):
+    if not _is_true(aporta):
         return False
     if importance >= HIGH_IMPORTANCE:
         return True
@@ -122,7 +131,7 @@ def apply_rules(answers: dict[str, DecideAnswer], gap: Gap,
     if missing:
         raise KeyError(f"CatDecide no ha respost: {', '.join(missing)}")
     importance = int(answers["importancia"]["choice"])
-    review = not all(answers[key]["decided"] for key in QUESTIONS)
+    review = not all(_is_sure(answers[key]) for key in QUESTIONS)
     describe = review or _should_describe(answers["aporta"], importance, gap, prev)
     pause = _is_true(answers["pausa"]) and importance == MAX_IMPORTANCE
     return Decision(
