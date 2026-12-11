@@ -56,6 +56,9 @@ DECIDE_MIN_CONFIDENCE: float = 0.8
 DECIDE_PAUSE_MIN_CONFIDENCE: float = 0.6
 # Volumen del vídeo durante una descripción en modo "duck" (lo aplica el reproductor).
 DUCK_VOLUME: float = 0.25
+# Presupuesto de palabras en modo pausa (el vídeo está parado) y tokens máximos de T12.
+PAUSE_MAX_WORDS: int = 15
+WRITE_MAX_TOKENS: int = 120
 # Speed máximo de Matxa antes de acortar el texto (T13).
 TTS_MAX_SPEED: float = 1.2
 
