@@ -1,7 +1,6 @@
 """Cliente de Gemini (modelo de visión externo, gemini-3.8-flash por defecto).
 
-T4 deja aquí la conexión y la firma tipada. La lógica la implementan T5
-(prueba con una imagen) y T10 (descripción de los fotogramas de un hueco).
+Admite una o varias imágenes y salida estructurada para el pipeline de visión.
 """
 
 from __future__ import annotations
@@ -38,4 +37,29 @@ def describe_images(
     response_schema: dict[str, Any] | None = None,
 ) -> str:
     """Envía fotogramas y un prompt a Gemini y devuelve el texto (JSON si hay schema)."""
-    raise NotImplementedError("T5/T10: implementar describe_images() con Gemini")
+    from io import BytesIO
+
+    from google.genai import types
+    from PIL import Image
+
+    if not images:
+        raise ValueError("Se necesita al menos una imagen")
+    parts = []
+    for image in images:
+        data = image if isinstance(image, bytes) else Path(image).read_bytes()
+        with Image.open(BytesIO(data)) as decoded:
+            mime_type = Image.MIME.get(decoded.format)
+        if not mime_type:
+            raise ValueError("Formato de imagen no reconocido")
+        parts.append(types.Part.from_bytes(data=data, mime_type=mime_type))
+    config = None
+    if response_schema is not None:
+        config = types.GenerateContentConfig(
+            response_mime_type="application/json", response_schema=response_schema,
+        )
+    response = get_client().models.generate_content(
+        model=model or settings.gemini_model, contents=[prompt, *parts], config=config,
+    )
+    if not response.text or not response.text.strip():
+        raise ValueError("Gemini devolvió una respuesta vacía")
+    return response.text
