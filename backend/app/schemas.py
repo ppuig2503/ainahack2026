@@ -78,3 +78,14 @@ class Manifest(BaseModel):
                 raise ValueError(f"segments[{i}] se solapa con el anterior o no está ordenado por start")
             previous_end = seg.end
         return self
+
+
+class StreamSegment(Segment):
+    """Segmento del streaming (fase 2): como `Segment`, con un `id` estable `ad-<start>`."""
+
+    id: str = Field(pattern=r"^ad-\d+\.\d{2}$")
+
+
+def stream_segment_id(start: float) -> str:
+    """Id estable del segmento a partir de su inicio: `ad-91.00`."""
+    return f"ad-{start:.2f}"

@@ -67,6 +67,12 @@ def _stub_vision(video: Path, gap: Gap, context: str, frames_dir: Path) -> Visio
     return stubs.vision_stub(gap)
 
 
+def offline_steps() -> Steps:
+    """Todo simulado y sin red (a diferencia de `default_steps(offline=True)`, que usa write/tts reales)."""
+    return Steps(_stub_vision, stubs.decide_stub, stubs.write, functools.partial(stubs.speak, network=False),
+                 None, ["decide", "speak", "transcribe", "vision", "write"])
+
+
 def default_steps(offline: bool = False) -> Steps:
     stubbed: list[str] = []
     try:
@@ -167,12 +173,37 @@ async def _run(video_path: Path, min_gap: float, steps: Steps,
     )
     log.info("%s: %d huecos (min_gap=%.1f s)", ing.video_id, len(gaps), min_gap)
 
+    results, per_gap = await process_gaps(ing, gaps, steps, context, cache_dir=cache_dir)
+    segments = _build_segments(results, ing.video_id, ing.duration, out_dir)
+    manifest = Manifest(video_id=ing.video_id, duration=ing.duration, segments=segments)
+
+    for g in per_gap:
+        for k, v in g.items():
+            if k not in ("start", "end"):
+                totals[k] = round(totals.get(k, 0.0) + v, 3)
+    timings = {"total": round(time.perf_counter() - t_start, 3), "steps": totals, "gaps": per_gap,
+               "n_gaps": len(gaps), "n_segments": len(segments)}
+    log.info("%s: %d segmentos en %.2f s", ing.video_id, len(segments), timings["total"])
+    return manifest, timings
+
+
+async def process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = "", *,
+                       prev: PrevDescription | None = None, sem: asyncio.Semaphore | None = None,
+                       cache_dir: Path | None = None,
+                       ) -> tuple[list[tuple[Gap, str, Any, Decision]], list[dict[str, Any]]]:
+    """Visión (paralelo) -> decisión (serie, encadenando `prev`) -> redacción + voz (paralelo).
+
+    Devuelve los resultados de los huecos que produjeron audio (la forma que espera
+    `_build_segments`) y los tiempos por hueco. `sem` permite compartir el límite de
+    llamadas a modelos entre varios trozos; por defecto se crea uno propio.
+    """
+    out_dir = cache.video_dir(ing.video_id, cache_dir)
     if steps.vision is _real_vision:
         # Crear el cliente de Gemini antes de los hilos: si varios lo crean a la vez
         # (lru_cache no es atómico), los clientes sobrantes se cierran y fallan.
         from ..clients.gemini import get_client
         get_client()
-    sem = asyncio.Semaphore(settings.max_concurrency)
+    sem = sem or asyncio.Semaphore(settings.max_concurrency)
     per_gap: list[dict[str, Any]] = [{"start": g.start, "end": g.end} for g in gaps]
     fallback = [False] * len(gaps)
 
@@ -189,7 +220,6 @@ async def _run(video_path: Path, min_gap: float, steps: Steps,
     visions = await asyncio.gather(*(see(i, g) for i, g in enumerate(gaps)))
 
     decisions: list[Decision] = []
-    prev: PrevDescription | None = None
     for i, gap in enumerate(gaps):  # en serie: `prev` es la última descripción realmente decidida
         dec = await _decide(steps, gap, visions[i], context, prev, per_gap[i], fallback, i)
         decisions.append(dec)
@@ -203,17 +233,7 @@ async def _run(video_path: Path, min_gap: float, steps: Steps,
             return await _write_speak(steps, gap, visions[i], decisions[i], per_gap[i], i)
 
     results = [r for r in await asyncio.gather(*(finish(i, g) for i, g in enumerate(gaps))) if r]
-    segments = _build_segments(results, ing.video_id, ing.duration, out_dir)
-    manifest = Manifest(video_id=ing.video_id, duration=ing.duration, segments=segments)
-
-    for g in per_gap:
-        for k, v in g.items():
-            if k not in ("start", "end"):
-                totals[k] = round(totals.get(k, 0.0) + v, 3)
-    timings = {"total": round(time.perf_counter() - t_start, 3), "steps": totals, "gaps": per_gap,
-               "n_gaps": len(gaps), "n_segments": len(segments)}
-    log.info("%s: %d segmentos en %.2f s", ing.video_id, len(segments), timings["total"])
-    return manifest, timings
+    return results, per_gap
 
 
 async def _decide(steps: Steps, gap: Gap, vis: VisionResult, context: str,

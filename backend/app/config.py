@@ -114,6 +114,9 @@ class Settings:
     # Streaming (fase 2): vacío = ningún vídeo de YouTube permitido
     yt_allowlist: frozenset[str] = field(default_factory=lambda: _env_set("YT_ALLOWLIST"))
     yt_max_seconds: float = field(default_factory=lambda: _env_float("YT_MAX_SECONDS", 900.0))
+    # Duración de cada trozo que se procesa por adelantado y segundos de colchón objetivo.
+    chunk_seconds: float = field(default_factory=lambda: _env_float("CHUNK_SECONDS", 30.0))
+    buffer_target: float = field(default_factory=lambda: _env_float("BUFFER_TARGET", 60.0))
 
     @property
     def has_aina_key(self) -> bool:
