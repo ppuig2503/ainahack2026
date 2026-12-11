@@ -71,6 +71,11 @@ TTS_SILENCE_DB: float = -40.0
 TTS_SILENCE_PAD_MS: int = 50
 
 
+def _env_set(name: str) -> frozenset[str]:
+    """Lista separada por comas -> conjunto (sin espacios ni entradas vacías)."""
+    return frozenset(x.strip() for x in os.getenv(name, "").split(",") if x.strip())
+
+
 @dataclass(frozen=True)
 class Settings:
     # AINA (API compatible con OpenAI)
@@ -105,6 +110,10 @@ class Settings:
     videos_dir: Path = field(default_factory=lambda: ROOT_DIR / _env("VIDEOS_DIR", default="data/videos"))
     cache_dir: Path = field(default_factory=lambda: ROOT_DIR / _env("CACHE_DIR", default="data/cache"))
     frontend_dir: Path = ROOT_DIR / "frontend"
+
+    # Streaming (fase 2): vacío = ningún vídeo de YouTube permitido
+    yt_allowlist: frozenset[str] = field(default_factory=lambda: _env_set("YT_ALLOWLIST"))
+    yt_max_seconds: float = field(default_factory=lambda: _env_float("YT_MAX_SECONDS", 900.0))
 
     @property
     def has_aina_key(self) -> bool:

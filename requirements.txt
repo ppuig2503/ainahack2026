@@ -22,3 +22,6 @@ pydub>=0.25
 numpy
 pillow
 num2words>=0.5.13
+
+# Streaming (fase 2)
+yt-dlp>=2024.0        # descarga de vídeos de YouTube de la allowlist (solo vídeos propios/abiertos)
