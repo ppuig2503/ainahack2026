@@ -158,17 +158,18 @@ def test_pause_end_clamped_to_next_gap_in_next_chunk(tmp_path):
     assert [g.start for g in prep.gaps_in(0)] == [10.0, 28.0] and prep.next_gap_start(gaps[1]) == 31.0
     assert prep.next_gap_start(gaps[2]) is None
 
-    def speak(text, max_seconds):
-        return stubs.AudioResult(stubs.silent_wav(0.1), 10.0, 1.0, text)
+    def speak(text, max_seconds):  # 10 s si el hueco es de 4 s o es una pausa; 0,5 s si no
+        long = max_seconds is None or max_seconds == 4.0
+        return stubs.AudioResult(stubs.silent_wav(0.1), 10.0 if long else 0.5, 1.0, text)
 
     def decide(gap, vis, context="", prev=None):
-        return stubs.decide_stub(gap, vis).model_copy(update={"mode": "pause"})
+        return stubs.decide_stub(gap, vis).model_copy(update={"importance": 3 if gap.start == 10.0 else 1})
 
     steps = orch.Steps(orch._stub_vision, decide, stubs.write, speak, None, ["x"])
     p = chunks.params(prep, steps, 2.0)
     res = asyncio.run(chunks.process_chunk(prep, 0, steps=steps, params=p, cache_dir=tmp_path))
     assert res.status == "done"
-    assert [(s.id, s.start, s.end) for s in res.segments] == [("ad-10.00", 10.0, 20.0), ("ad-28.00", 28.0, 31.0)]
+    assert [(s.id, s.start, s.end) for s in res.segments] == [("ad-10.00", 10.0, 20.0), ("ad-28.00", 28.0, 28.5)]
     assert json.loads((tmp_path / "fake" / "chunks" / "0.json").read_text())["status"] == "done"
 
 

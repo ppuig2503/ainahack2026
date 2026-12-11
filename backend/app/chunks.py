@@ -29,12 +29,12 @@ from pathlib import Path
 from typing import Any
 
 from . import cache
-from .config import MIN_GAP_SECONDS, settings
+from .config import MIN_GAP_SECONDS, PAUSE_MIN_INTERVAL_SECONDS, settings
 from .pipeline.decide import PrevDescription
 from .pipeline.gaps import Gap, find_gaps
 from .pipeline.ingest import IngestResult, Shot, ingest
 from .pipeline.opening import add_opening
-from .pipeline.orchestrator import PIPELINE_VERSION, Steps, _call, process_gaps
+from .pipeline.orchestrator import PIPELINE_VERSION, Steps, _call, process_gaps, warn_if_clipped
 from .schemas import StreamSegment, stream_segment_id
 
 log = logging.getLogger("descriu.chunks")
@@ -251,6 +251,7 @@ def _place(prep: Prepared, results: list, cache_dir: Path | None) -> list[Stream
         if (nxt := prep.next_gap_start(gap)) is not None:
             end = min(end, nxt)
         if dec.mode == "duck":
+            warn_if_clipped(gap, audio, dec)
             end = min(end, gap.end)
         end = round(end, 3)
         if end <= start:
@@ -264,6 +265,22 @@ def _place(prep: Prepared, results: list, cache_dir: Path | None) -> list[Stream
             id=sid, start=start, end=end, text={"ca": text.strip()}, audio_url=f"/media/{prep.video_id}/{sid}.wav",
             confidence=min(1.0, max(0.0, float(dec.confidence))), review=dec.review, mode=dec.mode))
     return segments
+
+
+def _last_pause_end(prep: Prepared, n: int, params: dict[str, Any], cache_dir: Path | None) -> float | None:
+    """Final de la última pausa de los trozos anteriores ya procesados (None si no hay).
+
+    Limitación: con trozos en paralelo, uno anterior aún sin terminar no cuenta, así que
+    dos pausas a menos de PAUSE_MIN_INTERVAL_SECONDS a través de un límite de trozo son posibles.
+    """
+    ends = []
+    for k in range(n - 1, -1, -1):
+        if prep.chunk_range(k)[1] < prep.chunk_range(n)[0] - PAUSE_MIN_INTERVAL_SECONDS:
+            break
+        res = load_chunk(prep, k, params, cache_dir)
+        if res is not None and res.status == "done":
+            ends += [s.end for s in res.segments if s.mode == "pause"]
+    return max(ends, default=None)
 
 
 async def process_chunk(prep: Prepared, n: int, *, steps: Steps, params: dict[str, Any],
@@ -283,7 +300,8 @@ async def process_chunk(prep: Prepared, n: int, *, steps: Steps, params: dict[st
             prev = PrevDescription(text=last.text["ca"], end=last.end)
         ing = dataclasses.replace(prep.ing, video_id=prep.video_id)
         results, per_gap = await process_gaps(ing, prep.gaps_in(n), steps, prep.context, prev=prev, sem=sem,
-                                              cache_dir=cache_dir)
+                                              cache_dir=cache_dir,
+                                              last_pause_end=_last_pause_end(prep, n, params, cache_dir))
         segments = _place(prep, results, cache_dir)
         stages = {k: round(sum(g.get(k, 0.0) for g in per_gap), 3) for k in _STAGES}
         res = ChunkResult(n, start, end, "done", segments, None,

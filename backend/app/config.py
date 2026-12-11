@@ -62,6 +62,9 @@ OPENING_MAX_WORDS: int = 15
 OPENING_MIN_SCENE_WORDS: int = 4  # menos que esto: solo se locuta el texto en pantalla
 # Los fotogramas de la apertura se toman de los primeros segundos del primer plano.
 OPENING_FRAME_WINDOW_SECONDS: float = 3.0
+# Pausa solo si el audio no cabe en el hueco, la importancia es máxima y no ha habido otra
+# pausa en los últimos PAUSE_MIN_INTERVAL_SECONDS (segundos de vídeo).
+PAUSE_MIN_INTERVAL_SECONDS: float = 45.0
 # Volumen del vídeo durante una descripción en modo "duck" (lo aplica el reproductor).
 DUCK_VOLUME: float = 0.25
 # Presupuesto de palabras en modo pausa (el vídeo está parado) y tokens máximos de T12.

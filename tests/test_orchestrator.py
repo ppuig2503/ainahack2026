@@ -33,7 +33,7 @@ def video(tmp_path, monkeypatch):
     return path
 
 
-def fake_steps(calls, vision=None, seconds=10.0):
+def fake_steps(calls, vision=None, seconds=1.0):
     def speak(text, max_seconds):
         calls.append("speak")
         return stubs.AudioResult(stubs.silent_wav(0.1), seconds, 1.0, text)
@@ -60,29 +60,56 @@ def test_manifest_valid_and_clamped(video, tmp_path):
     assert m.segments[0].audio_url == "/media/fake/ad1.wav"
 
 
-def test_pause_mode_clamped_to_next_segment(video, tmp_path):
-    calls = []
-    steps = fake_steps(calls)
-    steps.decide = lambda gap, vis, context="", prev=None: stubs.decide_stub(gap, vis).model_copy(
-        update={"mode": "pause"})
-    m = run(video, tmp_path, steps)
-    ends = [s.end for s in m.segments]
-    assert ends == [4.5, 8.0, 13.0, DURATION]
-
-
-def test_pause_uses_pause_budget_and_no_max_seconds(video, tmp_path):
-    from backend.app.config import PAUSE_MAX_WORDS
-
-    seen = []
+def mode_steps(durations, importance):
+    """Pasos con duración de audio por hueco (según el "Pla N" del texto) e importancia por inicio."""
     steps = fake_steps([])
     steps.decide = lambda gap, vis, context="", prev=None: stubs.decide_stub(gap, vis).model_copy(
-        update={"mode": "pause"})
-    steps.write = lambda vis, dec, budget: seen.append(("w", budget)) or "text"
-    inner = steps.speak
-    steps.speak = lambda text, max_seconds: seen.append(("s", max_seconds)) or inner(text, max_seconds)
-    run(video, tmp_path, steps)
-    assert {b for k, b in seen if k == "w"} == {PAUSE_MAX_WORDS}
-    assert {m for k, m in seen if k == "s"} == {None}
+        update={"importance": importance(gap.start), "review": False})
+    steps.speak = lambda text, max_seconds: stubs.AudioResult(stubs.silent_wav(0.1), durations(text), 1.0, text)
+    return steps
+
+
+def test_fits_gives_duck(video, tmp_path):
+    m = run(video, tmp_path, mode_steps(lambda t: 1.0, lambda s: 3))
+    assert [s.mode for s in m.segments] == ["duck"] * len(GAPS)
+
+
+def test_not_fitting_importance3_pauses_and_clamps_to_next_segment(video, tmp_path):
+    seen = []
+    steps = mode_steps(lambda t: 10.0 if t.startswith("Pla 0") else 0.5, lambda s: 3 if s == 1.0 else 1)
+    inner_write = steps.write
+    steps.write = lambda vis, dec, budget: seen.append(budget) or inner_write(vis, dec, budget)
+    m = run(video, tmp_path, steps)
+    assert [(s.start, s.end, s.mode) for s in m.segments][:2] == [(1.0, 4.5, "pause"), (4.5, 5.0, "duck")]
+    assert orch.PAUSE_MAX_WORDS in seen  # la pausa se reescribe con el presupuesto largo
+
+
+def test_second_pause_within_interval_is_dropped(video, tmp_path):
+    m = run(video, tmp_path, mode_steps(lambda t: 10.0, lambda s: 3))
+    assert [(s.start, s.mode) for s in m.segments] == [(1.0, "pause")]  # 1+10 s; los demás < 45 s después
+
+
+def test_pause_allowed_again_after_interval(video, tmp_path):
+    from backend.app.pipeline.decide import Decision
+
+    dec = Decision(describe=True, review=False, mode="duck", confidence=1.0, importance=3, tipo="res")
+    assert orch.pause_allowed(dec, 10.0, None)
+    assert not orch.pause_allowed(dec, 50.0, 10.0)
+    assert orch.pause_allowed(dec, 55.0, 10.0)
+
+
+def test_not_fitting_importance2_is_dropped(video, tmp_path):
+    m = run(video, tmp_path, mode_steps(lambda t: 10.0, lambda s: 2))
+    assert m.segments == []
+
+
+def test_last_pause_end_kwarg_blocks_pause(video, tmp_path):
+    steps = mode_steps(lambda t: 10.0, lambda s: 3)
+    ing = IngestResult("fake", Path("fake.mp4"), tmp_path / "a.wav", DURATION, SHOTS)
+    results, _ = asyncio.run(orch.process_gaps(ing, GAPS[:1], steps, cache_dir=tmp_path, last_pause_end=0.0))
+    assert results == []
+    results, _ = asyncio.run(orch.process_gaps(ing, GAPS[:1], steps, cache_dir=tmp_path, last_pause_end=None))
+    assert [r[3].mode for r in results] == ["pause"]
 
 
 def test_segment_text_is_spoken_text(video, tmp_path):

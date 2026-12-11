@@ -28,10 +28,11 @@ from typing import Any, Callable
 from .. import cache
 from ..clients.aina import MissingAinaKeyError
 from ..clients.gemini import MissingGeminiKeyError
-from ..config import MIN_GAP_SECONDS, OPENING_MAX_WORDS, settings
+from ..config import (MIN_GAP_SECONDS, OPENING_MAX_WORDS, PAUSE_MAX_WORDS,
+                      PAUSE_MIN_INTERVAL_SECONDS, settings)
 from ..schemas import Manifest, Segment
 from . import stubs
-from .decide import Decision, PrevDescription
+from .decide import MAX_IMPORTANCE, Decision, PrevDescription
 from .gaps import Gap, find_gaps
 from .ingest import ingest
 from .opening import add_opening, opening_decision
@@ -40,8 +41,9 @@ from .write import budget_words
 
 log = logging.getLogger("descriu.pipeline")
 
-PIPELINE_VERSION = 1
+PIPELINE_VERSION = 2  # 2: apertura + modo según encaje
 ATTEMPTS = 3
+FIT_EPSILON = 1e-6  # s; tolerancia al comparar duración de audio y hueco
 BACKOFF = 0.5  # s; se duplica en cada reintento (0,5 / 1 / 2)
 NO_RETRY = (FileNotFoundError, MissingAinaKeyError, MissingGeminiKeyError)
 
@@ -191,13 +193,16 @@ async def _run(video_path: Path, min_gap: float, steps: Steps,
 
 async def process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = "", *,
                        prev: PrevDescription | None = None, sem: asyncio.Semaphore | None = None,
-                       cache_dir: Path | None = None,
+                       cache_dir: Path | None = None, last_pause_end: float | None = None,
                        ) -> tuple[list[tuple[Gap, str, Any, Decision]], list[dict[str, Any]]]:
     """Visión (paralelo) -> decisión (serie, encadenando `prev`) -> redacción + voz (paralelo).
 
     Devuelve los resultados de los huecos que produjeron audio (la forma que espera
     `_build_segments`) y los tiempos por hueco. `sem` permite compartir el límite de
     llamadas a modelos entre varios trozos; por defecto se crea uno propio.
+    `last_pause_end` es el final de la última pausa anterior a estos huecos (para el
+    intervalo mínimo entre pausas); el modo (duck/pausa/descartar) se fija al final,
+    en orden de huecos, cuando se conoce la duración real del audio.
     """
     out_dir = cache.video_dir(ing.video_id, cache_dir)
     if steps.vision is _real_vision:
@@ -228,13 +233,15 @@ async def process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = "
         if dec.describe:
             prev = PrevDescription(text=visions[i].description, end=gap.end)
 
-    async def finish(i: int, gap: Gap) -> tuple[Gap, str, Any, Decision] | None:
+    async def finish(i: int, gap: Gap) -> _Draft | None:
         if not decisions[i].describe:
             return None
         async with sem:
             return await _write_speak(steps, gap, visions[i], decisions[i], per_gap[i], i)
 
-    results = [r for r in await asyncio.gather(*(finish(i, g) for i, g in enumerate(gaps))) if r]
+    drafts = [d for d in await asyncio.gather(*(finish(i, g) for i, g in enumerate(gaps))) if d]
+    results = await _assign_modes(drafts, steps, sem, per_gap_by_start={g.start: per_gap[i] for i, g in enumerate(gaps)},
+                                  last_pause_end=last_pause_end)
     return results, per_gap
 
 
@@ -255,22 +262,90 @@ async def _decide(steps: Steps, gap: Gap, vis: VisionResult, context: str,
     return dec
 
 
+@dataclass
+class _Draft:
+    """Redacción y voz de un hueco antes de fijar su modo."""
+
+    gap: Gap
+    vis: VisionResult
+    dec: Decision
+    written: str
+    audio: Any
+    fits: bool
+
+
+def _fit_seconds(gap: Gap, dec: Decision) -> float | None:
+    """Límite que se pasa a `speak`: el hueco, salvo en una apertura demasiado corta para intentarlo."""
+    if dec.opening and gap.duration < MIN_GAP_SECONDS:
+        return None
+    return gap.duration
+
+
 async def _write_speak(steps: Steps, gap: Gap, vis: VisionResult, dec: Decision,
-                       timing: dict[str, float], i: int) -> tuple[Gap, str, Any, Decision] | None:
-    """Redacta y locuta; el texto devuelto es el realmente locutado (puede venir acortado)."""
-    budget = OPENING_MAX_WORDS if dec.opening else budget_words(gap, dec.mode)
-    max_seconds = gap.duration if dec.mode == "duck" else None
+                       timing: dict[str, float], i: int) -> _Draft | None:
+    """Redacta y locuta pensando en el hueco (duck); el texto locutado puede venir acortado."""
+    budget = OPENING_MAX_WORDS if dec.opening else budget_words(gap, "duck")
     try:
         text = await _call("write", steps.write, vis, dec, budget, timing=timing)
         if not text.strip():
             log.info("write devolvió texto vacío en hueco %d: se omite", i)
             return None
-        audio = await _call("speak", steps.speak, text, max_seconds, timing=timing)
+        audio = await _call("speak", steps.speak, text, _fit_seconds(gap, dec), timing=timing)
     except Exception as exc:  # noqa: BLE001
         log.error("write/speak falló en hueco %d: se descarta: %s", i, exc)
         return None
-    spoken = getattr(audio, "text", None) or text
-    return (gap, spoken, audio, dec) if spoken.strip() else None
+    if not (getattr(audio, "text", None) or text).strip():
+        return None
+    return _Draft(gap, vis, dec, text, audio, float(audio.duration) <= gap.duration + FIT_EPSILON)
+
+
+def pause_allowed(dec: Decision, start: float, last_pause_end: float | None) -> bool:
+    """Una pausa exige importancia máxima y PAUSE_MIN_INTERVAL_SECONDS desde la última."""
+    if dec.importance != MAX_IMPORTANCE:
+        return False
+    return last_pause_end is None or start - last_pause_end >= PAUSE_MIN_INTERVAL_SECONDS
+
+
+async def _pause_audio(steps: Steps, d: _Draft, sem: asyncio.Semaphore, timing: dict[str, float]) -> Any:
+    """Voz de la pausa: la apertura reutiliza su texto; el resto se redacta con PAUSE_MAX_WORDS."""
+    text = d.written
+    async with sem:
+        if not d.dec.opening:
+            text = await _call("write", steps.write, d.vis, d.dec, PAUSE_MAX_WORDS, timing=timing)
+        return await _call("speak", steps.speak, text, None, timing=timing)
+
+
+async def _assign_modes(drafts: list[_Draft], steps: Steps, sem: asyncio.Semaphore,
+                        per_gap_by_start: dict[float, dict[str, float]],
+                        last_pause_end: float | None) -> list[tuple[Gap, str, Any, Decision]]:
+    """Modo por encaje, en orden de huecos: cabe -> duck; no cabe y se permite -> pausa; si no, se descarta."""
+    results = []
+    for d in sorted(drafts, key=lambda d: d.gap.start):
+        spoken = getattr(d.audio, "text", None) or d.written
+        if d.fits:
+            results.append((d.gap, spoken, d.audio, d.dec.model_copy(update={"mode": "duck"})))
+            continue
+        if not pause_allowed(d.dec, d.gap.start, last_pause_end):
+            log.info("hueco %.2f s: el audio (%.1f s) no cabe en %.1f s y no se permite pausa: se descarta",
+                     d.gap.start, d.audio.duration, d.gap.duration)
+            continue
+        try:
+            audio = await _pause_audio(steps, d, sem, per_gap_by_start.get(d.gap.start, {}))
+        except Exception as exc:  # noqa: BLE001
+            log.error("pausa falló en hueco %.2f s: se descarta: %s", d.gap.start, exc)
+            continue
+        text = (getattr(audio, "text", None) or d.written).strip()
+        if not text:
+            continue
+        last_pause_end = d.gap.start + float(audio.duration)
+        results.append((d.gap, text, audio, d.dec.model_copy(update={"mode": "pause"})))
+    return results
+
+
+def warn_if_clipped(gap: Gap, audio: Any, dec: Decision) -> None:
+    """Con el modo por encaje un duck nunca debería recortar audio; si lo hace, que se vea."""
+    if dec.mode == "duck" and float(audio.duration) > gap.duration + FIT_EPSILON:
+        log.warning("duck en %.2f s recorta audio (%.2f s > hueco %.2f s)", gap.start, audio.duration, gap.duration)
 
 
 def _build_segments(results: list, video_id: str, duration: float, out_dir: Path) -> list[Segment]:
@@ -286,6 +361,7 @@ def _build_segments(results: list, video_id: str, duration: float, out_dir: Path
         if k + 1 < len(results):
             end = min(end, results[k + 1][0].start)
         if dec.mode == "duck":
+            warn_if_clipped(gap, audio, dec)
             end = min(end, gap.end)
         end = round(end, 3)
         if segments and start < segments[-1].end or end <= start:
