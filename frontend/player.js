@@ -18,8 +18,8 @@
   const START_WINDOW = 0.6;        // s: marge per disparar un segment després del seu start
   const MOCK_MANIFEST_URL = "/mock/manifest.json";
   const PROCESS_URL = "/process";
-  // Un sol lloc per canviar d'on surt el vídeo quan T14 el serveixi per /media.
-  const videoUrl = (id) => `/demo-videos/${encodeURIComponent(id)}.mp4`;
+  // Un sol lloc per canviar d'on surt el vídeo: el backend (T14) el serveix per /media.
+  const videoUrl = (id) => `/media/${encodeURIComponent(id)}/video.mp4`;
 
   // --- Elements -------------------------------------------------------------
   const $ = (id) => document.getElementById(id);

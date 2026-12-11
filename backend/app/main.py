@@ -2,17 +2,30 @@
 
 Arranque:  uvicorn backend.app.main:app --reload
 
-T4 deja /health y el servido estático del frontend. Las rutas /process,
-/videos y /media las completa T14.
+T4 deja /health y el servido estático del frontend; T14 añade /videos,
+/process, /process/upload y /media/<id>/video.mp4.
 """
 
 from __future__ import annotations
 
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
+import logging
+import re
+import shutil
+from pathlib import Path
 
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from . import cache
 from .config import settings
+from .pipeline.orchestrator import process
+from .schemas import Manifest
+
+log = logging.getLogger("descriu.api")
+_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
 app = FastAPI(title="Descriu", version="0.1.0", description="Audiodescripción en catalán con AINA")
 
@@ -34,6 +47,66 @@ def health() -> dict:
             "asr": settings.aina_asr_model,
         },
     }
+
+
+def uploads_dir() -> Path:
+    return settings.cache_dir / "uploads"
+
+
+def find_video(video_id: str) -> Path:
+    """Ruta del vídeo de demo o subido; 404 si el id no es válido o no existe."""
+    if _ID_RE.match(video_id):
+        for d in (settings.videos_dir, uploads_dir()):
+            path = d / f"{video_id}.mp4"
+            if path.is_file():
+                return path
+    raise HTTPException(404, f"Vídeo no encontrado: {video_id}")
+
+
+class ProcessRequest(BaseModel):
+    video_id: str
+    min_gap: float | None = None
+    offline: bool = False
+    force: bool = False
+
+
+async def _process(path: Path, min_gap: float | None, offline: bool, force: bool) -> Manifest:
+    kwargs = {"min_gap": min_gap} if min_gap is not None else {}
+    try:
+        return await process(path, offline=offline, force=force, **kwargs)
+    except Exception as exc:  # noqa: BLE001
+        log.exception("Error procesando %s", path.name)
+        raise HTTPException(500, f"Error en el pipeline ({type(exc).__name__}): {exc}") from exc
+
+
+@app.get("/videos")
+def list_videos() -> list[dict]:
+    """Vídeos de demo y si ya tienen manifiesto en la caché."""
+    return [{"id": p.stem, "filename": p.name,
+             "processed": (cache.video_dir(p.stem) / "manifest.json").is_file()}
+            for p in sorted(settings.videos_dir.glob("*.mp4"))]
+
+
+@app.post("/process", response_model=Manifest)
+async def process_video(req: ProcessRequest) -> Manifest:
+    return await _process(find_video(req.video_id), req.min_gap, req.offline, req.force)
+
+
+@app.post("/process/upload", response_model=Manifest)
+async def process_upload(file: UploadFile = File(...), min_gap: float | None = Form(None),
+                         offline: bool = Form(False), force: bool = Form(False)) -> Manifest:
+    stem = re.sub(r"[^A-Za-z0-9_-]+", "_", Path(file.filename or "video").stem).strip("_") or "video"
+    dest = uploads_dir() / f"{stem}.mp4"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with dest.open("wb") as out:
+        shutil.copyfileobj(file.file, out)
+    return await _process(dest, min_gap, offline, force)
+
+
+@app.get("/media/{video_id}/video.mp4")
+def media_video(video_id: str) -> FileResponse:
+    """Vídeo original; se declara antes del montaje /media para que tenga prioridad."""
+    return FileResponse(find_video(video_id), media_type="video/mp4")
 
 
 # Audios y vídeos generados (T14 decide la estructura dentro de la caché).
