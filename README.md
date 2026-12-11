@@ -47,11 +47,16 @@ Cada audiodescripción viaja al cliente como un segmento:
 
 ## Fase 2: proyecto final (horas 8 a 24)
 
-Sobre el mismo motor se añade:
+Sobre el motor del MVP, se procesan **vídeos cuya voz original está en catalán**.
+Se conserva el audio original y se añade audiodescripción en catalán; el doblaje y la
+traducción quedan fuera del alcance actual. La Fase 2 añade:
 
-- **Doblaje** castellano/inglés → catalán: whisper-large-v3-ca → salamandra-ta-7b → alia-40b (ajuste de longitud) → matxa-tts-ca.
-- **Subtítulos en catalán** como salida adicional (y WebVTT de descripciones).
-- **Streaming por delante del reproductor** vía WebSocket, con la misma lógica que el futuro plugin de Chrome.
+- **Transcripción y subtítulos en catalán**, sincronizados con los tramos de voz, y WebVTT de descripciones.
+- **Procesado por fragmentos y streaming** de segmentos por WebSocket, por delante del reproductor, con caché y gestión de saltos.
+- **Reproductor accesible y revisión** de descripciones, con un plugin de Chrome opcional si hay tiempo.
+
+El alcance, los hitos y las fichas detalladas están en [Fase 2](docs/fase-2.md).
+Este plan sustituye las partes de la propuesta histórica que planteaban traducción o doblaje.
 
 ## Modelos
 
@@ -61,8 +66,7 @@ Sobre el mismo motor se añade:
 | `catdecide-1` | AINA | Decide si un hueco merece descripción (`/systemone`) |
 | `alia-40b` | AINA | Redacta la audiodescripción en catalán |
 | `matxa-tts-ca` | AINA | Voz sintética en catalán (voces `"0"` a `"7"`) |
-| `whisper-large-v3-ca` | AINA | Transcripción (contexto en F1, doblaje en F2) |
-| `salamandra-ta-7b` | AINA | Traducción es/en → ca (F2) |
+| `whisper-large-v3-ca` | AINA | Transcripción en catalán (contexto y subtítulos en F2) |
 
 Todos los modelos de AINA se llaman a través de `https://hackathon-api.applied-intelligence.bsc.es/v1` (compatible con el SDK de OpenAI).
 La clave de AINA vive solo en el servidor.
@@ -144,6 +148,7 @@ En [`docs/`](docs/):
 
 - `Descriu - AINA Hack 2026.pdf`: propuesta técnica completa.
 - `Descriu - propuesta por fases AINA Hack 2026.pdf`: plan por fases (MVP y proyecto final).
+- `fase-2.md`: alcance actualizado y tareas de la fase 2, que prevalecen sobre la propuesta histórica para esta fase.
 - `Descriu - tareas Fase 1 (MVP).pdf`: desglose de tareas del MVP.
 - `aina-hack-2026-guia-models.html`: guía oficial de modelos y API del hackathon.
 - `Reptes-i-recomanacions-AinaHack2026.pdf`: retos y recomendaciones del hackathon.
