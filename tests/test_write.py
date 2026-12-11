@@ -3,7 +3,12 @@
 import unittest
 from unittest import mock
 
-from backend.app.config import PAUSE_MAX_WORDS, WORDS_PER_SECOND
+from backend.app.config import (
+    PAUSE_MAX_WORDS,
+    WORDS_PER_SECOND,
+    WRITE_MAX_SHORTEN_TRIES,
+    WRITE_WORD_MARGIN,
+)
 from backend.app.pipeline import write as write_mod
 from backend.app.pipeline.decide import Decision
 from backend.app.pipeline.gaps import Gap
@@ -60,6 +65,19 @@ class PromptTests(unittest.TestCase):
         self.assertIn("A man walks", messages[-1]["content"])
 
 
+    def test_prompt_has_margin_target_and_hard_max(self):
+        vision = VisionResult(description="A man walks")
+        content = write_mod.build_prompt(vision, make_decision(), 10)[-1]["content"]
+        self.assertIn(f"unes {10 - WRITE_WORD_MARGIN} paraules", content)
+        self.assertIn("màxim absolut és 10", content)
+
+    def test_prompt_has_only_facts_rule(self):
+        vision = VisionResult(description="A man walks")
+        messages = write_mod.build_prompt(vision, make_decision(), 10)
+        self.assertIn("NOMÉS fets", messages[0]["content"])
+        self.assertIn("ometeix", messages[0]["content"])
+
+
 class WriteTests(unittest.TestCase):
     vision = VisionResult(description="A man walks")
 
@@ -76,11 +94,27 @@ class WriteTests(unittest.TestCase):
         self.assertEqual(out, "Un home camina.")
         self.assertEqual(chat.call_count, 2)
 
-    def test_residual_overflow_is_not_looped(self):
-        replies = ["Un home gran camina lentament", "Un home gran camina lentament pel carrer"]
+    def test_shorten_retried_up_to_limit(self):
+        long = "Un home gran camina lentament pel carrer"
+        with mock.patch.object(write_mod.aina, "chat", return_value=long) as chat:
+            out = write_mod.write(self.vision, make_decision(), 2)
+        self.assertEqual(chat.call_count, 1 + WRITE_MAX_SHORTEN_TRIES)
+        self.assertEqual(out, long + ".")
+
+    def test_shorten_stops_once_within_budget(self):
+        replies = ["Un home gran camina lentament pel carrer",
+                   "Un home gran camina lentament", "Un home camina", "no usat"]
         with mock.patch.object(write_mod.aina, "chat", side_effect=replies) as chat:
-            write_mod.write(self.vision, make_decision(), 2)
-        self.assertEqual(chat.call_count, 2)
+            out = write_mod.write(self.vision, make_decision(), 3)
+        self.assertEqual(out, "Un home camina.")
+        self.assertEqual(chat.call_count, 3)
+
+    def test_shorten_prompt_has_count_and_max(self):
+        with mock.patch.object(write_mod.aina, "chat", return_value="Un home.") as chat:
+            write_mod.shorten("Un home gran camina.", 3)
+        content = chat.call_args[0][0][-1]["content"]
+        self.assertIn("4 paraules", content)
+        self.assertIn("exactament 3", content)
 
 
 if __name__ == "__main__":

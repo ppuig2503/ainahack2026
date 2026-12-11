@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT))
 
 from backend.app.config import settings
 from backend.app.pipeline import decide as decide_mod
-from backend.app.pipeline.decide import PrevDescription
+from backend.app.pipeline.decide import Decision, PrevDescription
 from backend.app.pipeline.gaps import find_gaps
 from backend.app.pipeline.ingest import ingest
 from backend.app.pipeline.vision import describe, extract_frames
@@ -22,13 +22,20 @@ VIDEOS = ("merli.mp4", "pa_negre.mp4")
 DEFAULT_MAX_GAPS = 3
 
 
-def _process_gap(name, video, gap, prev):
+def _process_gap(name, video, gap, prev, force_text=False):
     """Describe, decide y redacta un hueco; devuelve la nueva `prev`."""
     vision = describe(gap, extract_frames(video, gap))
     decision = decide_mod.decide(gap, vision, "", prev)
     print(f"[{name} {gap.start:.1f}-{gap.end:.1f}s] mode={decision.mode} "
           f"describe={decision.describe} tipo={decision.tipo}")
     print("  EN:", vision.description)
+    if force_text and vision.on_screen_text and not (
+            decision.describe and decision.tipo == "text"):
+        decision = Decision(describe=True, review=False, mode=decision.mode,
+                            confidence=decision.confidence,
+                            importance=decision.importance, tipo="text")
+        print(f"  FORZADO: describe=True tipo=text (texto en pantalla: "
+              f"{vision.on_screen_text!r})")
     if not decision.describe:
         return prev
     budget = budget_words(gap, decision.mode)
@@ -44,6 +51,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("max_gaps", nargs="?", type=int, default=DEFAULT_MAX_GAPS,
                         help="huecos por vídeo (por defecto 3, los más largos)")
+    parser.add_argument("--force-text", action="store_true",
+                        help="fuerza describe/tipo=text en huecos con texto en pantalla")
     args = parser.parse_args()
     if not settings.has_aina_key or not settings.has_gemini_key:
         print("Falta la clave de AINA (AINA_API_KEY/HELMCODE_API_KEY) o GEMINI_API_KEY en .env")
@@ -62,7 +71,7 @@ def main() -> int:
         prev = None
         for gap in sorted(longest, key=lambda g: g.start):
             try:
-                prev = _process_gap(name, video, gap, prev)
+                prev = _process_gap(name, video, gap, prev, args.force_text)
             except Exception as exc:
                 failures += 1
                 print(f"[{name} {gap.start:.1f}s] ERROR: {exc}")

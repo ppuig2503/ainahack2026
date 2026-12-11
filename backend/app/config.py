@@ -59,6 +59,8 @@ DUCK_VOLUME: float = 0.25
 # Presupuesto de palabras en modo pausa (el vídeo está parado) y tokens máximos de T12.
 PAUSE_MAX_WORDS: int = 15
 WRITE_MAX_TOKENS: int = 120
+WRITE_WORD_MARGIN: int = 2
+WRITE_MAX_SHORTEN_TRIES: int = 2
 # Speed máximo de Matxa antes de acortar el texto (T13).
 TTS_MAX_SPEED: float = 1.2
 

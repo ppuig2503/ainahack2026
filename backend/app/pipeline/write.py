@@ -4,7 +4,7 @@
     sentence = write(vision, decision, budget_words(gap, decision.mode))
 
 Una sola frase en estilo UNE 153020. Si supera el presupuesto de palabras se
-pide un único acortado; el exceso residual lo absorbe T13 con la velocidad.
+pide acortar (hasta WRITE_MAX_SHORTEN_TRIES veces); el exceso residual lo absorbe T13 con la velocidad.
 """
 
 from __future__ import annotations
@@ -12,7 +12,13 @@ from __future__ import annotations
 import math
 
 from backend.app.clients import aina
-from backend.app.config import PAUSE_MAX_WORDS, WORDS_PER_SECOND, WRITE_MAX_TOKENS
+from backend.app.config import (
+    PAUSE_MAX_WORDS,
+    WORDS_PER_SECOND,
+    WRITE_MAX_SHORTEN_TRIES,
+    WRITE_MAX_TOKENS,
+    WRITE_WORD_MARGIN,
+)
 from backend.app.pipeline.decide import Decision
 from backend.app.pipeline.gaps import Gap
 from backend.app.pipeline.vision import VisionResult
@@ -25,7 +31,9 @@ SYSTEM_PROMPT = (
     "en català, en present i en tercera persona; descriu només el que es veu, "
     "sense interpretar emocions ni intencions i sense anticipar el que passarà; "
     "no identifiquis ningú pel rostre (fes servir descripcions neutres, com "
-    "«un home» o «una dona»). Respon només amb la frase, sense cometes ni "
+    "«un home» o «una dona»). Fes servir NOMÉS fets presents a la descripció: no "
+    "afegeixis objectes, causes, conseqüències ni detalls que no hi siguin; en "
+    "cas de dubte, ometeix-ho. Respon només amb la frase, sense cometes ni "
     "explicacions."
 )
 
@@ -53,9 +61,11 @@ def clean(text: str) -> str:
 def build_prompt(vision: VisionResult, decision: Decision,
                  budget_words: int) -> list[dict]:
     """Mensajes para ALIA; si toca leer texto en pantalla, debe ir literal."""
+    target = max(1, budget_words - WRITE_WORD_MARGIN)
     user = (
         f"Descripció de l'escena (en anglès): {vision.description}\n"
-        f"Escriu l'audiodescripció en català amb un màxim de {budget_words} paraules."
+        f"Escriu l'audiodescripció en català amb unes {target} paraules; "
+        f"el màxim absolut és {budget_words} paraules. Usa només fets de la descripció."
     )
     if decision.tipo == "text" and vision.on_screen_text:
         user += (
@@ -68,12 +78,14 @@ def build_prompt(vision: VisionResult, decision: Decision,
 
 
 def shorten(text: str, budget_words: int) -> str:
-    """Pide una versión más corta con el mismo sentido (una sola vez)."""
+    """Pide una versión más corta: quita detalles secundarios, sin añadir nada."""
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": (
-            f"Escurça aquesta audiodescripció mantenint el sentit, amb un màxim de "
-            f"{budget_words} paraules. Respon només amb la frase.\n\n{text}"
+            f"Aquesta audiodescripció té {count_words(text)} paraules i el màxim "
+            f"és exactament {budget_words}. Escurça-la: elimina els detalls "
+            "secundaris (adjectius, llocs) i conserva subjecte i acció. No afegeixis "
+            f"res nou. Respon només amb la frase.\n\n{text}"
         )},
     ]
     raw = aina.chat(messages, temperature=0.1, max_tokens=WRITE_MAX_TOKENS)
@@ -81,10 +93,12 @@ def shorten(text: str, budget_words: int) -> str:
 
 
 def write(vision: VisionResult, decision: Decision, budget_words: int) -> str:
-    """Redacta la frase en catalán y la acorta una vez si pasa del presupuesto."""
+    """Redacta la frase en catalán y la acorta (con reintentos) si pasa del presupuesto."""
     raw = aina.chat(build_prompt(vision, decision, budget_words),
                     temperature=0.1, max_tokens=WRITE_MAX_TOKENS)
     text = clean(raw)
-    if count_words(text) > budget_words:
+    for _ in range(WRITE_MAX_SHORTEN_TRIES):
+        if count_words(text) <= budget_words:
+            break
         text = shorten(text, budget_words)
     return text
