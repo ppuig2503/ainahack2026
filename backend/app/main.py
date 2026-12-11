@@ -40,6 +40,10 @@ def health() -> dict:
 settings.cache_dir.mkdir(parents=True, exist_ok=True)
 app.mount("/media", StaticFiles(directory=settings.cache_dir), name="media")
 
+# Vídeos de demo originales para el reproductor (T15). T14 puede moverlos bajo /media.
+if settings.videos_dir.is_dir():
+    app.mount("/demo-videos", StaticFiles(directory=settings.videos_dir), name="demo-videos")
+
 # Frontend estático (T15). Se monta al final para no tapar las rutas de la API.
 if settings.frontend_dir.is_dir():
     app.mount("/", StaticFiles(directory=settings.frontend_dir, html=True), name="frontend")

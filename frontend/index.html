@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="ca">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Descriu · Reproductor amb audiodescripció</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#player">Salta al reproductor</a>
+
+  <header class="site-header">
+    <h1>Descriu</h1>
+    <p class="tagline">Audiodescripció en català generada amb AINA</p>
+  </header>
+
+  <main id="main">
+    <section class="toolbar" aria-label="Selecció de vídeo">
+      <div class="field">
+        <label for="video-select">Vídeo de demostració</label>
+        <select id="video-select">
+          <option value="pa_negre">Pa negre (tràiler)</option>
+          <option value="plats_bruts">Plats Bruts</option>
+          <option value="merli">Merlí</option>
+        </select>
+      </div>
+      <button id="process-btn" type="button" class="btn btn-primary">Processa</button>
+      <div id="process-status" class="process-status" role="status" aria-live="polite" hidden>
+        <progress id="process-progress" aria-label="Progrés del processament"></progress>
+        <span id="process-text"></span>
+      </div>
+    </section>
+
+    <section id="player" class="player" aria-label="Reproductor" tabindex="-1">
+      <div class="video-wrap">
+        <video id="video" controls preload="metadata" playsinline crossorigin="anonymous"
+               aria-describedby="shortcuts-help">
+          El teu navegador no pot reproduir aquest vídeo.
+        </video>
+        <div id="ad-caption" class="ad-caption" aria-hidden="true" hidden></div>
+      </div>
+
+      <div id="timeline" class="timeline" aria-hidden="true">
+        <div id="timeline-progress" class="timeline-progress"></div>
+      </div>
+
+      <div class="controls" role="group" aria-label="Controls d'audiodescripció">
+        <button id="ad-toggle" type="button" class="btn toggle" aria-pressed="true">
+          <span class="toggle-dot" aria-hidden="true"></span>
+          Audiodescripció <kbd aria-hidden="true">D</kbd>
+        </button>
+
+        <button id="extended-toggle" type="button" class="btn toggle" aria-pressed="false"
+                aria-describedby="extended-help">
+          <span class="toggle-dot" aria-hidden="true"></span>
+          Mode estès <kbd aria-hidden="true">E</kbd>
+        </button>
+        <span id="extended-help" class="visually-hidden">
+          Quan és actiu, el vídeo es pausa durant cada descripció i es reprèn sol.
+          Quan no ho és, cada descripció fa servir el mode que indica el manifest.
+        </span>
+
+        <label class="field inline" for="ad-volume">
+          Volum de la descripció
+          <input id="ad-volume" type="range" min="0" max="1" step="0.05" value="1">
+        </label>
+      </div>
+
+      <p id="player-status" class="player-status" role="status" aria-live="polite"></p>
+    </section>
+
+    <section class="segments" aria-labelledby="segments-title">
+      <h2 id="segments-title">Descripcions <span id="segments-count" class="count"></span></h2>
+      <p id="segments-empty" class="muted">Prem «Processa» per generar l'audiodescripció del vídeo.</p>
+      <ol id="segments-list" class="segments-list"></ol>
+    </section>
+
+    <section class="help" aria-labelledby="help-title">
+      <h2 id="help-title">Dreceres de teclat</h2>
+      <ul id="shortcuts-help" class="shortcuts">
+        <li><kbd>D</kbd> activa o desactiva l'audiodescripció</li>
+        <li><kbd>E</kbd> activa o desactiva el mode estès</li>
+        <li><kbd>K</kbd> reprodueix o pausa</li>
+        <li><kbd>J</kbd> / <kbd>L</kbd> retrocedeix o avança 5 segons</li>
+        <li><kbd>R</kbd> repeteix l'última descripció</li>
+      </ul>
+    </section>
+  </main>
+
+  <audio id="ad-audio" preload="auto"></audio>
+  <script src="player.js"></script>
+</body>
+</html>
