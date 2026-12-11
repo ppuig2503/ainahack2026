@@ -77,6 +77,47 @@ pip install -r requirements.txt
 cp .env.example .env   # y rellena AINA_API_KEY y GEMINI_API_KEY
 ```
 
+Para verificar los cinco modelos y medir la latencia de cada llamada:
+
+```bash
+python scripts/smoke_test.py
+```
+
+El script guarda el WAV de Matxa en `data/cache/smoke_test.wav` (o en
+`CACHE_DIR`) y lo usa para probar Whisper. Con `--audio ruta/audio.wav` se
+puede usar una grabación en catalán independiente; `--output` cambia la ruta
+del WAV generado. Cada prueba indica `OK` o `ERROR` y el proceso devuelve un
+código distinto de cero si falla alguna. Las pruebas requieren acceso a las
+APIs y claves válidas en `.env`.
+
+CatDecide utiliza `POST /systemone` en `AINA_BASE_URL`, con la misma clave que
+los demás modelos de AINA. Si la ruta devuelve 404, el cliente prueba el
+adaptador de chat del gateway del hackathon enviando la petición como JSON y
+exige una respuesta identificada como `provider: catdecide` y
+`spec: ca-codes-v1`, con todas las respuestas solicitadas. Los errores de
+autorización u otros errores HTTP no activan esta alternativa. La guía incluida
+usa `https://api.helmcode.com/v1`, pero el servidor configurado en este
+proyecto es distinto; cambiar `AINA_BASE_URL` afecta a todos los modelos AINA.
+La ficha de CatDecide también muestra ejecución local con pesos de acceso
+restringido (18 GB); ese ejemplo no especifica la URL ni las credenciales de
+la API del hackathon. El cliente conserva `probabilities` y `within_one` cuando
+la respuesta del servidor los incluye.
+
+La ficha advierte que CatDecide necesita su propio servidor y su lectura
+calibrada: un endpoint `/systemone` genérico de vLLM puede responder sin aplicar
+el prompt, los órdenes ni la calibración del modelo. Antes de usar sus valores
+de confianza, confirmar con el proveedor que sirve CatDecide con esa lectura;
+el servidor de la ficha identifica sus respuestas con `provider: catdecide`
+y `spec: ca-codes-v1`. La prueba de conexión no verifica esa calibración.
+El mismo adaptador también acepta texto con `Text`, `Pregunta`, `Opcions` o
+`Nivells` y devuelve Markdown; el pipeline utiliza la respuesta JSON, que
+incluye `decided` y los datos de calibración.
+En particular, en preguntas `score`, `choice` es la mediana inferior, no
+necesariamente el nivel más probable; `decided` utiliza `within_one` y nunca
+es verdadero con menos de cuatro niveles. Para todos los tipos, `decided: false`
+no significa que no haya respuesta: señala que no alcanza el umbral calibrado
+del 1 % y debe tratarse como caso para revisión.
+
 Arrancar el backend (sirve también el frontend estático en `/`):
 
 ```bash
