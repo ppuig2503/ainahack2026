@@ -104,7 +104,7 @@ def build_prompt(has_prev_shot: bool, context: str = "") -> str:
     ]
     if has_prev_shot:
         lines.append(
-            "The last image is the previous shot; the other images belong to the current shot."
+            "The last image is the previous shot: use it only to know what is new. Describe only the current shot (the other images); never describe the previous shot."
         )
     if context.strip():
         lines.append(
