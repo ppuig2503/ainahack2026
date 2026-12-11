@@ -13,6 +13,7 @@ from pydantic import BaseModel
 
 from ..clients.gemini import describe_images
 from ..config import settings
+from .gaps import Gap
 
 MAX_FRAME_WIDTH = 768
 FFMPEG_TIMEOUT_SECONDS = 60
@@ -26,20 +27,6 @@ RESPONSE_SCHEMA = {
     },
     "required": ["description", "on_screen_text"],
 }
-
-
-class Shot(BaseModel):
-    start: float
-    end: float
-
-
-# Stand-in temporal: T9 (backend/app/pipeline/gaps.py, Joan) será dueño del
-# Gap real con estos mismos campos; entonces habrá que importarlo de allí.
-class Gap(BaseModel):
-    start: float
-    end: float
-    shot: Shot
-    prev_shot: Shot | None = None
 
 
 class VisionResult(BaseModel):
