@@ -311,10 +311,44 @@
 
   // --- Interfície: subtítol, llista, barra de progrés ---------------------
   const VIDEOS = {
-    pa_negre: { title: "Pa negre (tràiler)", desc: "Tràiler de la pel·lícula d'Agustí Villaronga (2010). Diàleg, música i plans sense veu: bon candidat per a l'audiodescripció amb atenuació." },
     plats_bruts: { title: "Plats Bruts: el dia de Nadal", desc: "Escena de la sèrie de TV3 amb molta acció visual mentre en David i en Lopes paren la taula de Nadal." },
     merli: { title: "Merlí: «Pensau per vosaltres mateixos»", desc: "Escena gairebé tota de diàleg. L'únic silenci útil és al final: serveix per provar el mode estès." },
   };
+
+  const MAX_TITLE = 50;
+  // Id de fitxer -> títol llegible: treu el soroll de descàrrega, canvia -/_ per espais.
+  function prettifyId(id) {
+    let s = String(id).replace(/[-_.]*(ytmp4|savetube)[\w.-]*$/i, "");
+    s = s.replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim() || String(id);
+    s = s.charAt(0).toUpperCase() + s.slice(1);
+    return s.length > MAX_TITLE ? s.slice(0, MAX_TITLE - 1).trimEnd() + "…" : s;
+  }
+  const optionLabel = (v) =>
+    (v.processed ? "✓ " : "") + (VIDEOS[v.id] ? VIDEOS[v.id].title : prettifyId(v.id)) +
+    (v.processed ? " (processat)" : "");
+
+  // El menú es construeix a partir del backend (GET /videos).
+  async function loadVideoMenu() {
+    try {
+      const res = await fetch("/videos");
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const videos = await res.json();
+      if (!Array.isArray(videos) || videos.length === 0) throw new Error("No hi ha cap vídeo disponible");
+      videoSelect.replaceChildren(...videos.map((v) => {
+        const opt = document.createElement("option");
+        opt.value = v.id;
+        opt.textContent = optionLabel(v);
+        return opt;
+      }));
+      videoSelect.value = videos[0].id;
+      loadVideo(videoSelect.value);
+    } catch (err) {
+      processBtn.disabled = true;
+      processStatus.hidden = false;
+      spinner.hidden = true;
+      processText.textContent = `No s'ha pogut carregar la llista de vídeos: ${err.message}`;
+    }
+  }
 
   function showCaption(seg) {
     caption.textContent = segText(seg);
@@ -428,7 +462,7 @@
     video.querySelectorAll("track").forEach((t) => t.remove());
     video.src = videoUrl(id);
     video.load();
-    const info = VIDEOS[id] || { title: id, desc: "" };
+    const info = VIDEOS[id] || { title: prettifyId(id), desc: "" };
     videoTitle.textContent = info.title;
     videoDesc.textContent = info.desc;
     document.title = `${info.title} · Descriu`;
@@ -705,5 +739,5 @@
   window.descriu = { state, loadManifest, loadVideo, processVideo, buildVtt };
 
   syncPlayState();
-  loadVideo(videoSelect.value);
+  loadVideoMenu();
 })();
