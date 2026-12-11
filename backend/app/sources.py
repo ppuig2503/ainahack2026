@@ -87,6 +87,10 @@ def _yt_download(video_id: str, dest: Path) -> None:
         "quiet": True,
         "no_warnings": True,
         "noprogress": True,
+        # La red puede ir lenta: más margen y reintentos antes de dar el vídeo por no disponible.
+        "socket_timeout": 60,
+        "retries": 10,
+        "fragment_retries": 10,
         "format": _YT_FORMAT,
         "merge_output_format": "mp4",
         "outtmpl": str(tmp),
