@@ -1,0 +1,36 @@
+{
+  "video_id": "demo1",
+  "duration": 52.4,
+  "segments": [
+    {
+      "kind": "ad",
+      "start": 3.2,
+      "end": 6.0,
+      "text": {"ca": "Un carrer estret del Born, de matinada, encara buit."},
+      "audio_url": "/media/demo1/ad1.wav",
+      "confidence": 0.95,
+      "review": false,
+      "mode": "duck"
+    },
+    {
+      "kind": "ad",
+      "start": 12.0,
+      "end": 14.6,
+      "text": {"ca": "Una noia obre la porta del taller."},
+      "audio_url": "/media/demo1/ad2.wav",
+      "confidence": 0.93,
+      "review": false,
+      "mode": "duck"
+    },
+    {
+      "kind": "ad",
+      "start": 31.5,
+      "end": 33.0,
+      "text": {"ca": "Al rètol de l'aparador es llegeix: «Rellotgeria Puig, des de 1952»."},
+      "audio_url": "/media/demo1/ad3.wav",
+      "confidence": 0.71,
+      "review": true,
+      "mode": "pause"
+    }
+  ]
+}

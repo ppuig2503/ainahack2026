@@ -77,6 +77,17 @@ pip install -r requirements.txt
 cp .env.example .env   # y rellena AINA_API_KEY y GEMINI_API_KEY
 ```
 
+Arrancar el backend (sirve también el frontend estático en `/`):
+
+```bash
+uvicorn backend.app.main:app --reload
+curl localhost:8000/health
+python scripts/validate_manifest.py   # valida frontend/mock/manifest.json contra el contrato
+```
+
+El contrato del segmento y del manifiesto está en `backend/app/schemas.py` (`Segment`, `Manifest`);
+no se cambia sin avisar a todo el equipo.
+
 ## Documentación
 
 En [`docs/`](docs/):
