@@ -17,6 +17,8 @@ media/
 *.wav
 *.mp3
 *.mp4
+# Excepción: clips de demo (T7), pequeños y con licencia CC BY
+!data/videos/*.mp4
 
 # SO / editores
 .DS_Store
