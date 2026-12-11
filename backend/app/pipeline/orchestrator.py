@@ -7,11 +7,9 @@ Los pasos son enchufables (`Steps`): sin claves, con --offline o mientras T12/T1
 no existan se usan los de `stubs.py`, y la lista de pasos simulados entra en
 los parámetros de la caché para no mezclar manifiestos reales y simulados.
 
-Paralelismo: los huecos se procesan en dos fases, cada una en paralelo y
-limitada por `settings.max_concurrency`: (1) visión de todos los huecos y
-(2) decisión + redacción + voz. Así la decisión de un hueco recibe como `prev`
-la descripción visual del hueco anterior (con su fin como `end`), una
-aproximación de "la última descripción locutada" que no obliga a ir en serie.
+Fases: (1) visión de todos los huecos en paralelo, (2) decisión en serie (cada
+hueco recibe como `prev` la última descripción realmente decidida) y (3)
+redacción + voz en paralelo; todo limitado por `settings.max_concurrency`.
 
 Uso:  python -m backend.app.pipeline.orchestrator data/videos/merli.mp4 [--offline] [--force] [--min-gap 2]
 """
@@ -30,13 +28,14 @@ from typing import Any, Callable
 from .. import cache
 from ..clients.aina import MissingAinaKeyError
 from ..clients.gemini import MissingGeminiKeyError
-from ..config import MIN_GAP_SECONDS, WORDS_PER_SECOND, settings
+from ..config import MIN_GAP_SECONDS, settings
 from ..schemas import Manifest, Segment
 from . import stubs
 from .decide import Decision, PrevDescription
 from .gaps import Gap, find_gaps
 from .ingest import ingest
 from .vision import VisionResult
+from .write import budget_words
 
 log = logging.getLogger("descriu.pipeline")
 
@@ -53,7 +52,7 @@ class Steps:
     vision: Callable[[Path, Gap, str, Path], VisionResult]
     decide: Callable[..., Decision]
     write: Callable[[VisionResult, Decision, int], str]
-    speak: Callable[[str, float], Any]  # devuelve algo con .audio (WAV) y .duration
+    speak: Callable[[str, float | None], Any]  # devuelve algo con .audio (WAV) y .duration
     transcribe: Callable[[Path], str] | None = None
     stubbed: list[str] = field(default_factory=list)
 
@@ -189,28 +188,19 @@ async def _run(video_path: Path, min_gap: float, steps: Steps,
 
     visions = await asyncio.gather(*(see(i, g) for i, g in enumerate(gaps)))
 
+    decisions: list[Decision] = []
+    prev: PrevDescription | None = None
+    for i, gap in enumerate(gaps):  # en serie: `prev` es la última descripción realmente decidida
+        dec = await _decide(steps, gap, visions[i], context, prev, per_gap[i], fallback, i)
+        decisions.append(dec)
+        if dec.describe:
+            prev = PrevDescription(text=visions[i].description, end=gap.end)
+
     async def finish(i: int, gap: Gap) -> tuple[Gap, str, Any, Decision] | None:
-        vis = visions[i]
-        prev = PrevDescription(text=visions[i - 1].description, end=gaps[i - 1].end) if i else None
+        if not decisions[i].describe:
+            return None
         async with sem:
-            try:
-                dec = await _call("decide", steps.decide, gap, vis, context, prev, timing=per_gap[i])
-            except Exception as exc:  # noqa: BLE001
-                log.warning("decide falló en hueco %d: %s; se usa el stub", i, exc)
-                fallback[i] = True
-                dec = stubs.decide_stub(gap, vis, context, prev)
-            if fallback[i]:
-                dec = dec.model_copy(update={"review": True})
-            if not dec.describe:
-                return None
-            budget = max(3, int(WORDS_PER_SECOND * gap.duration))
-            try:
-                text = await _call("write", steps.write, vis, dec, budget, timing=per_gap[i])
-                audio = await _call("speak", steps.speak, text, gap.duration, timing=per_gap[i])
-            except Exception as exc:  # noqa: BLE001
-                log.error("write/speak falló en hueco %d: se descarta: %s", i, exc)
-                return None
-            return (gap, text, audio, dec) if text.strip() else None
+            return await _write_speak(steps, gap, visions[i], decisions[i], per_gap[i], i)
 
     results = [r for r in await asyncio.gather(*(finish(i, g) for i, g in enumerate(gaps))) if r]
     segments = _build_segments(results, ing.video_id, ing.duration, out_dir)
@@ -224,6 +214,36 @@ async def _run(video_path: Path, min_gap: float, steps: Steps,
                "n_gaps": len(gaps), "n_segments": len(segments)}
     log.info("%s: %d segmentos en %.2f s", ing.video_id, len(segments), timings["total"])
     return manifest, timings
+
+
+async def _decide(steps: Steps, gap: Gap, vis: VisionResult, context: str,
+                  prev: PrevDescription | None, timing: dict[str, float], fallback: list[bool],
+                  i: int) -> Decision:
+    """Decisión de un hueco; si falla se usa el stub y se marca para revisión."""
+    try:
+        dec = await _call("decide", steps.decide, gap, vis, context, prev, timing=timing)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("decide falló en hueco %d: %s; se usa el stub", i, exc)
+        fallback[i] = True
+        dec = stubs.decide_stub(gap, vis, context, prev)
+    if fallback[i]:
+        dec = dec.model_copy(update={"review": True})
+    return dec
+
+
+async def _write_speak(steps: Steps, gap: Gap, vis: VisionResult, dec: Decision,
+                       timing: dict[str, float], i: int) -> tuple[Gap, str, Any, Decision] | None:
+    """Redacta y locuta; el texto devuelto es el realmente locutado (puede venir acortado)."""
+    budget = budget_words(gap, dec.mode)
+    max_seconds = gap.duration if dec.mode == "duck" else None
+    try:
+        text = await _call("write", steps.write, vis, dec, budget, timing=timing)
+        audio = await _call("speak", steps.speak, text, max_seconds, timing=timing)
+    except Exception as exc:  # noqa: BLE001
+        log.error("write/speak falló en hueco %d: se descarta: %s", i, exc)
+        return None
+    spoken = getattr(audio, "text", None) or text
+    return (gap, spoken, audio, dec) if spoken.strip() else None
 
 
 def _build_segments(results: list, video_id: str, duration: float, out_dir: Path) -> list[Segment]:

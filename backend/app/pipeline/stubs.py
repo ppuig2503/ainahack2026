@@ -68,7 +68,7 @@ def wav_duration(data: bytes) -> float:
     return info.frames / info.samplerate
 
 
-def speak(text: str, max_seconds: float, network: bool = True) -> AudioResult:
+def speak(text: str, max_seconds: float | None, network: bool = True) -> AudioResult:
     """STUB: se sustituye por T13. Matxa una vez si hay clave (y `network`); si no, silencio."""
     if network and settings.has_aina_key:
         try:
@@ -78,7 +78,9 @@ def speak(text: str, max_seconds: float, network: bool = True) -> AudioResult:
             return AudioResult(audio, wav_duration(audio), 1.0, text)
         except Exception as exc:  # noqa: BLE001 - el stub nunca debe tumbar el pipeline
             log.warning("speak (stub): Matxa falló, se usa silencio: %s", exc)
-    seconds = max(0.5, min(max_seconds, len(text.split()) / WORDS_PER_SECOND))
+    seconds = max(0.5, len(text.split()) / WORDS_PER_SECOND)
+    if max_seconds is not None:
+        seconds = max(0.5, min(max_seconds, seconds))
     return AudioResult(silent_wav(seconds), seconds, 1.0, text)
 
 

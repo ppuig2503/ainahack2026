@@ -69,6 +69,44 @@ def test_pause_mode_clamped_to_next_segment(video, tmp_path):
     assert ends == [4.5, 8.0, 13.0, DURATION]
 
 
+def test_pause_uses_pause_budget_and_no_max_seconds(video, tmp_path):
+    from backend.app.config import PAUSE_MAX_WORDS
+
+    seen = []
+    steps = fake_steps([])
+    steps.decide = lambda gap, vis, context="", prev=None: stubs.decide_stub(gap, vis).model_copy(
+        update={"mode": "pause"})
+    steps.write = lambda vis, dec, budget: seen.append(("w", budget)) or "text"
+    inner = steps.speak
+    steps.speak = lambda text, max_seconds: seen.append(("s", max_seconds)) or inner(text, max_seconds)
+    run(video, tmp_path, steps)
+    assert {b for k, b in seen if k == "w"} == {PAUSE_MAX_WORDS}
+    assert {m for k, m in seen if k == "s"} == {None}
+
+
+def test_segment_text_is_spoken_text(video, tmp_path):
+    steps = fake_steps([])
+    steps.speak = lambda text, m: stubs.AudioResult(stubs.silent_wav(0.1), 1.0, 1.0, "text curt")
+    m = run(video, tmp_path, steps)
+    assert m.segments and all(s.text["ca"] == "text curt" for s in m.segments)
+
+
+def test_prev_skips_undescribed_gaps(video, tmp_path):
+    prevs = {}
+
+    def decide(gap, vis, context="", prev=None):
+        prevs[gap.start] = prev
+        return stubs.decide_stub(gap, vis).model_copy(update={"describe": gap.start in (1.0, 13.0)})
+
+    steps = fake_steps([])
+    steps.decide = decide
+    run(video, tmp_path, steps)
+    assert prevs[1.0] is None
+    assert prevs[4.5].end == GAPS[0].end and prevs[8.0].end == GAPS[0].end
+    assert prevs[13.0].end == GAPS[0].end
+    assert prevs[4.5].text.startswith("Pla 0")
+
+
 def test_second_call_hits_cache(video, tmp_path):
     calls = []
     run(video, tmp_path, fake_steps(calls))
