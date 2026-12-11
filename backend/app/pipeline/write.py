@@ -110,15 +110,20 @@ def first_sentences_within(text: str, budget_words: int) -> str | None:
     return first if count_words(first) <= budget_words else None
 
 
+def _describes_text(description: str) -> bool:
+    """La descripción menciona texto en pantalla (palabra completa)."""
+    return TEXT_MENTION.search(description) is not None
+
+
 def mentions_text_without_content(vision: VisionResult) -> bool:
     """La descripción habla de texto en pantalla pero no se pudo leer."""
-    return (not vision.on_screen_text.strip()
-            and TEXT_MENTION.search(vision.description) is not None)
+    return not vision.on_screen_text.strip() and _describes_text(vision.description)
 
 
 def write(vision: VisionResult, decision: Decision, budget_words: int) -> str:
     """Redacta la frase en catalán; acorta con reintentos y, si no basta, recorta por frases."""
-    if decision.tipo == "text" and vision.on_screen_text.strip():
+    if vision.on_screen_text.strip() and (
+            decision.tipo == "text" or _describes_text(vision.description)):
         normalized = " ".join(vision.on_screen_text.split())
         return clean(f"Apareix el text: {normalized}")
     if mentions_text_without_content(vision):

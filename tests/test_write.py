@@ -111,6 +111,22 @@ class WriteTests(unittest.TestCase):
         chat.assert_not_called()
         self.assertEqual(out, "Apareix el text: Merli S.A. Oberta 24h.")
 
+    def test_other_type_with_text_description_uses_literal(self):
+        vision = VisionResult(description="Golden text appears against a dark background",
+                              on_screen_text="basat en el best seller PA NEGRE")
+        with mock.patch.object(write_mod.aina, "chat") as chat:
+            out = write_mod.write(vision, make_decision("accio"), 5)
+        chat.assert_not_called()
+        self.assertEqual(out, "Apareix el text: basat en el best seller PA NEGRE.")
+
+    def test_other_type_without_text_keywords_uses_aina(self):
+        vision = VisionResult(description="A man walks down the street",
+                              on_screen_text="PA NEGRE")
+        with mock.patch.object(write_mod.aina, "chat", return_value="Un home camina.") as chat:
+            out = write_mod.write(vision, make_decision("accio"), 5)
+        self.assertEqual(chat.call_count, 1)
+        self.assertEqual(out, "Un home camina.")
+
     def test_text_type_without_text_uses_aina(self):
         vision = VisionResult(description="A sign", on_screen_text="  ")
         with mock.patch.object(write_mod.aina, "chat", return_value="Un cartell.") as chat:
