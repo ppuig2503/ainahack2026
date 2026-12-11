@@ -29,7 +29,7 @@ vídeo ──ffmpeg──► audio 16 kHz mono ──Silero-VAD──► huecos 
                      │
                      ▼
          alia-40b (AINA)                redacta la frase en catalán ajustada a la duración del hueco
-                     │                  (≈ 2,5 palabras/s; presente, 3.ª persona, sin interpretar)
+                     │                  (≈ 2,77 palabras/s; presente, 3.ª persona, sin interpretar)
                      ▼
          matxa-tts-ca (AINA)            sintetiza la voz; si no cabe, sube speed o se acorta el texto
                      │
@@ -89,6 +89,15 @@ puede usar una grabación en catalán independiente; `--output` cambia la ruta
 del WAV generado. Cada prueba indica `OK` o `ERROR` y el proceso devuelve un
 código distinto de cero si falla alguna. Las pruebas requieren acceso a las
 APIs y claves válidas en `.env`.
+
+Para repetir la medición de Matxa con diez frases en cada velocidad:
+
+```bash
+python scripts/voice_rate.py --voice 2
+```
+
+El detalle se guarda en `CACHE_DIR/voice_rate.json`; las mediciones y la
+evaluación inicial de Whisper están en [docs/latencias.md](docs/latencias.md).
 
 CatDecide utiliza `POST /systemone` en `AINA_BASE_URL`, con la misma clave que
 los demás modelos de AINA. Si la ruta devuelve 404, el cliente prueba el
