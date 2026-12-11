@@ -14,6 +14,7 @@ from pydantic import BaseModel
 from ..clients.gemini import describe_images
 from ..config import MIN_ON_SCREEN_LETTERS, OPENING_FRAME_WINDOW_SECONDS, settings
 from .gaps import Gap
+from .lookback import build_grid, format_time, pick_times
 
 MAX_FRAME_WIDTH = 768
 FFMPEG_TIMEOUT_SECONDS = 60
@@ -70,6 +71,17 @@ def _extract_one(video: Path, t: float, out: Path) -> None:
         raise RuntimeError(f"ffmpeg falló en t={t:.2f}s: {proc.stderr.strip()[:300]}")
 
 
+def _lookback_frames(video: Path, gap: Gap, out_dir: Path) -> list[Path]:
+    """[graella de lo ocurrido desde `look_from`, fotograma grande del medio del hueco]."""
+    grid = out_dir / f"{video.stem}_grid_{gap.look_from:08.3f}_{gap.end:08.3f}.jpg"
+    if not grid.exists():
+        build_grid(video, pick_times(gap.look_from, gap.end, gap.look_mids), grid)
+    now = out_dir / f"{video.stem}_{(gap.start + gap.end) / 2:08.3f}s.jpg"
+    if not now.exists():
+        _extract_one(video, (gap.start + gap.end) / 2, now)
+    return [grid, now]
+
+
 def extract_frames(video: Path, gap: Gap, out_dir: Path | None = None) -> list[Path]:
     """Extrae los fotogramas del hueco; el último es del plano previo si hay."""
     video = Path(video)
@@ -77,6 +89,8 @@ def extract_frames(video: Path, gap: Gap, out_dir: Path | None = None) -> list[P
         raise FileNotFoundError(f"Vídeo no encontrado: {video}")
     out_dir = out_dir or settings.cache_dir / video.stem / "frames"
     out_dir.mkdir(parents=True, exist_ok=True)
+    if gap.look_from is not None:
+        return _lookback_frames(video, gap, out_dir)
     paths = []
     for t in _frame_times(gap):
         out = out_dir / f"{video.stem}_{t:08.3f}s.jpg"
@@ -85,7 +99,8 @@ def extract_frames(video: Path, gap: Gap, out_dir: Path | None = None) -> list[P
     return paths
 
 
-def build_prompt(has_prev_shot: bool, context: str = "", opening: bool = False) -> str:
+def build_prompt(has_prev_shot: bool, context: str = "", opening: bool = False,
+                 look_window: tuple[float, float] | None = None) -> str:
     """Prompt en inglés para Gemini."""
     lines = [
         "You are an audio-description assistant for blind and low-vision viewers.",
@@ -103,10 +118,13 @@ def build_prompt(has_prev_shot: bool, context: str = "", opening: bool = False) 
     if opening:
         lines.append(
             "These images are the very beginning of the video. Give an establishing"
-            " description: the place, the time of day if visible, who is there"
+            " description that LEADS with the PLACE (where we are, and the time of day if"
+            " visible), e.g. \"A high-school classroom.\", and only then says who is there"
             " (people by appearance only, never identified) and any prominent title text."
         )
-    if has_prev_shot:
+    if look_window is not None:
+        lines.append(_lookback_instructions(*look_window))
+    elif has_prev_shot:
         lines.append(
             "The last image is the previous shot: use it only to know what is new. Describe only the current shot (the other images); never describe the previous shot."
         )
@@ -119,6 +137,18 @@ def build_prompt(has_prev_shot: bool, context: str = "", opening: bool = False) 
     return "\n".join(lines)
 
 
+def _lookback_instructions(t1: float, t2: float) -> str:
+    return (
+        f"Image 1 is a time-ordered grid (left to right, top to bottom, each tile labelled"
+        f" with its time m:ss) of what happened from {format_time(t1)} to {format_time(t2)};"
+        " people may be talking during it. Image 2 is what is on screen now."
+        " Report the single most important visual event or change in that window that a"
+        " blind viewer needs (actions, someone entering or leaving, objects handled, a"
+        ' change of place), never just "someone talks". Prefer what changed over what'
+        " merely remains on screen."
+    )
+
+
 def clean_on_screen_text(text: str) -> str:
     """Colapsa espacios; vacío si tiene menos de MIN_ON_SCREEN_LETTERS letras."""
     collapsed = " ".join((text or "").split())
@@ -129,7 +159,8 @@ def clean_on_screen_text(text: str) -> str:
 
 def describe(gap: Gap, frames: list[Path], context: str = "") -> VisionResult:
     """Describe el hueco con Gemini (modelo de `settings.gemini_model`)."""
-    prompt = build_prompt(gap.prev_shot is not None, context, gap.opening)
+    window = None if gap.look_from is None else (gap.look_from, gap.end)
+    prompt = build_prompt(gap.prev_shot is not None, context, gap.opening, window)
     raw = describe_images(frames, prompt, response_schema=RESPONSE_SCHEMA)
     try:
         result = VisionResult.model_validate_json(raw)

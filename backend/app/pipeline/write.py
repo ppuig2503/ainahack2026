@@ -125,7 +125,8 @@ def _opening_prompt(vision: VisionResult, budget_words: int) -> list[dict]:
     target = max(1, budget_words - WRITE_WORD_MARGIN)
     user = (
         f"Descripció de l'escena (en anglès): {vision.description}\n"
-        "Situa l'espectador: on som i qui hi ha. "
+        "Situa l'espectador. La PRIMERA frase és només el lloc on som (i l'hora del dia si es veu), "
+        "p. ex. \"Una aula d'institut.\"; després, en una segona frase obligatòria, qui hi ha i què fa. "
         f"Escriu l'audiodescripció en català amb unes {target} paraules; "
         f"el màxim absolut és {budget_words} paraules. Usa només fets de la descripció."
     )

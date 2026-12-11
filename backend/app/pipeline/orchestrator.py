@@ -35,13 +35,14 @@ from . import stubs
 from .decide import MAX_IMPORTANCE, Decision, PrevDescription
 from .gaps import Gap, find_gaps
 from .ingest import ingest
+from .lookback import add_lookback
 from .opening import add_opening, opening_decision
 from .vision import VisionResult
 from .write import budget_words
 
 log = logging.getLogger("descriu.pipeline")
 
-PIPELINE_VERSION = 2  # 2: apertura + modo según encaje
+PIPELINE_VERSION = 3  # 3: mirada atrás + graella
 ATTEMPTS = 3
 FIT_EPSILON = 1e-6  # s; tolerancia al comparar duración de audio y hueco
 BACKOFF = 0.5  # s; se duplica en cada reintento (0,5 / 1 / 2)
@@ -174,7 +175,7 @@ async def _run(video_path: Path, min_gap: float, steps: Steps,
         _call("gaps", find_gaps, ing.audio_path, ing.shots, min_gap, ing.duration, timing=totals),
         transcribe(),
     )
-    gaps = add_opening(list(gaps), ing)
+    gaps = add_lookback(add_opening(list(gaps), ing), ing.shots)
     log.info("%s: %d huecos con apertura (min_gap=%.1f s)", ing.video_id, len(gaps), min_gap)
 
     results, per_gap = await process_gaps(ing, gaps, steps, context, cache_dir=cache_dir)

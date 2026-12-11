@@ -56,6 +56,8 @@ class Gap:
     prev_shot: Shot | None
     shot_index: int
     opening: bool = False  # descripción inicial (t=0), ver pipeline/opening.py
+    look_from: float | None = None  # inicio de la mirada atrás (pipeline/lookback.py)
+    look_mids: tuple[float, ...] = ()  # medios de los planos dentro de la ventana
 
     @property
     def duration(self) -> float:

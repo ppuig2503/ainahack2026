@@ -62,6 +62,12 @@ OPENING_MAX_WORDS: int = 15
 OPENING_MIN_SCENE_WORDS: int = 4  # menos que esto: solo se locuta el texto en pantalla
 # Los fotogramas de la apertura se toman de los primeros segundos del primer plano.
 OPENING_FRAME_WINDOW_SECONDS: float = 3.0
+# Mirada atrás: ventana máxima antes del hueco y graella de fotogramas (GRID_COLUMNS columnas).
+LOOKBACK_MAX_SECONDS: float = 20.0
+GRID_FRAMES: int = 9
+GRID_COLUMNS: int = 3
+GRID_TILE_WIDTH: int = 320
+GRID_DEDUPE_SECONDS: float = 0.4
 # Pausa solo si el audio no cabe en el hueco, la importancia es máxima y no ha habido otra
 # pausa en los últimos PAUSE_MIN_INTERVAL_SECONDS (segundos de vídeo).
 PAUSE_MIN_INTERVAL_SECONDS: float = 45.0
