@@ -1,0 +1,142 @@
+"""T11. Decisión con CatDecide-1: ¿se describe este hueco y cómo?
+
+    from backend.app.pipeline.decide import decide, PrevDescription
+    d = decide(gap, vision, context="diàleg proper", prev=PrevDescription(text="...", end=12.0))
+    d.describe, d.mode, d.review
+
+CatDecide responde cuatro preguntas sobre el `estat` (JSON); `apply_rules` las
+convierte en una Decision sin red, de modo que las reglas se prueban aparte.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Literal
+
+from pydantic import BaseModel
+
+from backend.app.clients import aina
+from backend.app.clients.aina import DecideAnswer, DecideQuestion
+from backend.app.config import DECIDE_LONG_GAP_SECONDS, DECIDE_SHORT_GAP_SECONDS
+from backend.app.pipeline.gaps import Gap
+from backend.app.pipeline.vision import VisionResult
+
+# Importancia a partir de la cual se describe siempre (0-3).
+HIGH_IMPORTANCE = 2
+MAX_IMPORTANCE = 3
+
+
+class PrevDescription(BaseModel):
+    text: str
+    end: float
+
+
+class Decision(BaseModel):
+    describe: bool
+    review: bool
+    mode: Literal["duck", "pause"]
+    confidence: float
+    importance: int
+    tipo: str
+
+
+QUESTIONS: dict[str, DecideQuestion] = {
+    "aporta": {
+        "type": "noul",
+        "instructions": (
+            "Segons l'estat, la descripció aporta informació visual que no és "
+            "ni en el que se sent (diàleg) ni en la descripció anterior?"
+        ),
+    },
+    "importancia": {
+        "type": "score",
+        "instructions": (
+            "Segons l'estat, quant necessita aquesta informació una persona "
+            "que no veu el vídeo?"
+        ),
+        "criteria": [
+            "Prescindible",
+            "Ambiental",
+            "Ajuda a seguir-lo",
+            "Imprescindible per entendre'l",
+        ],
+    },
+    "tipo": {
+        "type": "choice",
+        "instructions": "Segons l'estat, de quin tipus és el que cal descriure?",
+        "criteria": {
+            "accio": "Acció: algú fa alguna cosa o passa un esdeveniment",
+            "lloc": "Canvi de lloc: l'escena es trasllada a un altre espai o moment",
+            "text": "Text en pantalla: apareix un rètol, títol o subtítol que cal llegir",
+            "persona": "Persona que apareix: entra o es mostra un personatge nou",
+            "res": "Res rellevant: cap dels casos anteriors",
+        },
+    },
+    "pausa": {
+        "type": "noul",
+        "instructions": (
+            "Segons l'estat, és tan important que mereix aturar el vídeo "
+            "per poder-ho descriure?"
+        ),
+    },
+}
+
+
+def build_state(gap: Gap, vision: VisionResult, context: str,
+                prev: PrevDescription | None) -> str:
+    return json.dumps(
+        {
+            "descripcio": vision.description,
+            "text_en_pantalla": vision.on_screen_text,
+            "dialeg": context,
+            "durada_hueco": gap.duration,
+            "descripcio_anterior": prev.text if prev else "",
+        },
+        ensure_ascii=False,
+    )
+
+
+def _is_true(answer: DecideAnswer) -> bool:
+    return answer["decided"] and answer["choice"] == "true"
+
+
+def _low_importance_fits(gap: Gap, prev: PrevDescription | None) -> bool:
+    """Una descripción poco importante solo cabe en un hueco largo y sin otra cerca."""
+    if gap.duration < DECIDE_SHORT_GAP_SECONDS:
+        return False
+    return prev is None or gap.start - prev.end >= DECIDE_LONG_GAP_SECONDS
+
+
+def _should_describe(aporta: DecideAnswer, importance: int,
+                     gap: Gap, prev: PrevDescription | None) -> bool:
+    if not aporta["decided"] or not _is_true(aporta):
+        return False
+    if importance >= HIGH_IMPORTANCE:
+        return True
+    return _low_importance_fits(gap, prev)
+
+
+def apply_rules(answers: dict[str, DecideAnswer], gap: Gap,
+                prev: PrevDescription | None) -> Decision:
+    missing = [key for key in QUESTIONS if key not in answers]
+    if missing:
+        raise KeyError(f"CatDecide no ha respost: {', '.join(missing)}")
+    importance = int(answers["importancia"]["choice"])
+    review = not all(answers[key]["decided"] for key in QUESTIONS)
+    describe = review or _should_describe(answers["aporta"], importance, gap, prev)
+    pause = _is_true(answers["pausa"]) and importance == MAX_IMPORTANCE
+    return Decision(
+        describe=describe,
+        review=review,
+        mode="pause" if pause else "duck",
+        confidence=answers["aporta"]["confidence"],
+        importance=importance,
+        tipo=answers["tipo"]["choice"],
+    )
+
+
+def decide(gap: Gap, vision: VisionResult, context: str = "",
+           prev: PrevDescription | None = None) -> Decision:
+    state = build_state(gap, vision, context, prev)
+    answers = aina.decide(state, QUESTIONS)
+    return apply_rules(answers, gap, prev)
