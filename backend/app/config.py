@@ -59,6 +59,7 @@ DECIDE_PAUSE_MIN_CONFIDENCE: float = 0.6
 OPENING_MERGE_SECONDS: float = 1.0
 OPENING_SPAN_SECONDS: float = 0.5
 OPENING_MAX_WORDS: int = 15
+OPENING_MIN_WORDS: int = 6  # la apertura dice lugar + personas: mínimo de palabras
 OPENING_MIN_SCENE_WORDS: int = 4  # menos que esto: solo se locuta el texto en pantalla
 # Los fotogramas de la apertura se toman de los primeros segundos del primer plano.
 OPENING_FRAME_WINDOW_SECONDS: float = 3.0

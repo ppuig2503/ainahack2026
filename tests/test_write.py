@@ -147,6 +147,28 @@ class WriteTests(unittest.TestCase):
         self.assertIn("exactament 3", content)
 
 
+class OpeningFallbackTests(unittest.TestCase):
+    VISION = VisionResult(description="In a classroom, a man stands before students. He speaks.")
+
+    def _opening(self, replies):
+        dec = Decision(describe=True, importance=3, review=False, confidence=1.0,
+                       tipo="escena", mode="duck", opening=True)
+        with mock.patch.object(write_mod.aina, "chat", side_effect=replies) as chat:
+            return write_mod.write(self.VISION, dec, 15), chat.call_count
+
+    def test_short_opening_retries_once(self):
+        text, calls = self._opening(["Una aula d'institut.",
+                                     "Una aula d'institut. Un professor parla als alumnes."])
+        self.assertEqual(calls, 2)
+        self.assertEqual(text, "Una aula d'institut. Un professor parla als alumnes.")
+
+    def test_still_short_falls_back_to_vision(self):
+        text, calls = self._opening(["Una aula d'institut.", "Una aula d'institut.",
+                                     "En una aula, un home és davant dels alumnes."])
+        self.assertEqual(calls, 3)
+        self.assertEqual(text, "Una aula d'institut. En una aula, un home és davant dels alumnes.")
+
+
 class FirstSentencesTests(unittest.TestCase):
     def test_longest_prefix_that_fits(self):
         text = "Un home entra. Seu a taula. Beu cafè amb calma."

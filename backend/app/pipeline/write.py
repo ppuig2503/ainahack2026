@@ -16,6 +16,7 @@ import re
 from backend.app.clients import aina
 from backend.app.config import (
     OPENING_MIN_SCENE_WORDS,
+    OPENING_MIN_WORDS,
     PAUSE_MAX_WORDS,
     WORDS_PER_SECOND,
     WRITE_MAX_SHORTEN_TRIES,
@@ -98,6 +99,10 @@ def shorten(text: str, budget_words: int) -> str:
 SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
 
 
+def split_sentences(text: str) -> list[str]:
+    return [x for x in SENTENCE_SPLIT.split(text.strip()) if x]
+
+
 def first_sentences_within(text: str, budget_words: int) -> str | None:
     """Mayor prefijo de frases enteras que cabe en el presupuesto; None si no hay."""
     sentences = SENTENCE_SPLIT.split(text.strip())
@@ -121,7 +126,7 @@ def mentions_text_without_content(vision: VisionResult) -> bool:
     return not vision.on_screen_text.strip() and _describes_text(vision.description)
 
 
-def _opening_prompt(vision: VisionResult, budget_words: int) -> list[dict]:
+def _opening_prompt(vision: VisionResult, budget_words: int, strict: bool = False) -> list[dict]:
     target = max(1, budget_words - WRITE_WORD_MARGIN)
     user = (
         f"Descripció de l'escena (en anglès): {vision.description}\n"
@@ -130,23 +135,59 @@ def _opening_prompt(vision: VisionResult, budget_words: int) -> list[dict]:
         f"Escriu l'audiodescripció en català amb unes {target} paraules; "
         f"el màxim absolut és {budget_words} paraules. Usa només fets de la descripció."
     )
+    if strict:
+        user += (f" IMPORTANT: la resposta ha de tenir DUES frases i almenys {OPENING_MIN_WORDS} "
+                 "paraules: primer el lloc, després qui hi ha.")
     return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
 
 
+def _opening_scene(vision: VisionResult, budget_words: int, strict: bool = False) -> str:
+    """Una llamada a ALIA y recorte al presupuesto."""
+    scene = clean(aina.chat(_opening_prompt(vision, budget_words, strict),
+                            temperature=0.1, max_tokens=WRITE_MAX_TOKENS))
+    for _ in range(WRITE_MAX_SHORTEN_TRIES):
+        if count_words(scene) <= budget_words:
+            break
+        scene = shorten(scene, budget_words)
+    return scene
+
+
+def _opening_ok(scene: str) -> bool:
+    return count_words(scene) >= OPENING_MIN_WORDS and len(split_sentences(scene)) >= 2
+
+
+def _opening_from_vision(place: str, vision: VisionResult, budget_words: int) -> str:
+    """Último recurso: lugar + primera frase de la descripción visual traducida, sin añadir nada."""
+    sentences = split_sentences(vision.description)
+    first = sentences[0] if sentences else ""
+    who = clean(aina.chat(
+        [{"role": "system", "content": SYSTEM_PROMPT},
+         {"role": "user", "content": f"Tradueix al català, fidelment i sense afegir res: {first}"}],
+        temperature=0.0, max_tokens=WRITE_MAX_TOKENS)) if first else ""
+    room = max(1, budget_words - count_words(place))
+    for _ in range(WRITE_MAX_SHORTEN_TRIES):
+        if count_words(who) <= room:
+            break
+        who = shorten(who, room)
+    return f"{place} {who}".strip() if who else place
+
+
 def _write_opening(vision: VisionResult, budget_words: int) -> str:
-    """Apertura: escena + texto en pantalla literal si cabe; si no, solo el texto."""
+    """Apertura: lugar + personas (+ texto en pantalla literal si cabe; si no, solo el texto)."""
     literal = ""
     if vision.on_screen_text.strip():
         literal = clean("Apareix el text: " + " ".join(vision.on_screen_text.split()))
         budget_words -= count_words(literal)
         if budget_words < OPENING_MIN_SCENE_WORDS:
             return literal
-    scene = clean(aina.chat(_opening_prompt(vision, budget_words),
-                            temperature=0.1, max_tokens=WRITE_MAX_TOKENS))
-    for _ in range(WRITE_MAX_SHORTEN_TRIES):
-        if count_words(scene) <= budget_words:
-            break
-        scene = shorten(scene, budget_words)
+    scene = _opening_scene(vision, budget_words)
+    if not _opening_ok(scene):
+        log.info("write: apertura curta (%r); es reintenta amb un prompt més estricte", scene)
+        scene = _opening_scene(vision, budget_words, strict=True)
+    if not _opening_ok(scene):
+        sentences = split_sentences(scene)
+        place = sentences[0] if sentences else scene
+        scene = _opening_from_vision(place, vision, budget_words)
     return f"{scene} {literal}".strip()
 
 
