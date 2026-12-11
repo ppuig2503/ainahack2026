@@ -53,11 +53,6 @@ class CleanTests(unittest.TestCase):
 
 
 class PromptTests(unittest.TestCase):
-    def test_text_type_includes_literal_text(self):
-        vision = VisionResult(description="A sign", on_screen_text="Merli S.A.")
-        messages = write_mod.build_prompt(vision, make_decision("text"), 10)
-        self.assertIn("Merli S.A.", messages[-1]["content"])
-
     def test_other_types_omit_on_screen_text(self):
         vision = VisionResult(description="A man walks", on_screen_text="Merli S.A.")
         messages = write_mod.build_prompt(vision, make_decision("accio"), 10)
@@ -109,12 +104,47 @@ class WriteTests(unittest.TestCase):
         self.assertEqual(out, "Un home camina.")
         self.assertEqual(chat.call_count, 3)
 
+    def test_literal_text_skips_aina_and_keeps_verbatim(self):
+        vision = VisionResult(description="A sign", on_screen_text="  Merli  S.A.\nOberta  24h ")
+        with mock.patch.object(write_mod.aina, "chat") as chat:
+            out = write_mod.write(vision, make_decision("text"), 3)
+        chat.assert_not_called()
+        self.assertEqual(out, "Apareix el text: Merli S.A. Oberta 24h.")
+
+    def test_text_type_without_text_uses_aina(self):
+        vision = VisionResult(description="A sign", on_screen_text="  ")
+        with mock.patch.object(write_mod.aina, "chat", return_value="Un cartell.") as chat:
+            write_mod.write(vision, make_decision("text"), 5)
+        self.assertEqual(chat.call_count, 1)
+
+    def test_fallback_keeps_whole_sentences_after_retries(self):
+        long = "Un home camina. Una dona seu al banc i mira els cotxes."
+        with mock.patch.object(write_mod.aina, "chat", return_value=long):
+            out = write_mod.write(self.vision, make_decision(), 4)
+        self.assertEqual(out, "Un home camina.")
+
     def test_shorten_prompt_has_count_and_max(self):
         with mock.patch.object(write_mod.aina, "chat", return_value="Un home.") as chat:
             write_mod.shorten("Un home gran camina.", 3)
         content = chat.call_args[0][0][-1]["content"]
         self.assertIn("4 paraules", content)
         self.assertIn("exactament 3", content)
+
+
+class FirstSentencesTests(unittest.TestCase):
+    def test_longest_prefix_that_fits(self):
+        text = "Un home entra. Seu a taula. Beu cafè amb calma."
+        self.assertEqual(write_mod.first_sentences_within(text, 6), "Un home entra. Seu a taula.")
+
+    def test_first_sentence_only(self):
+        self.assertEqual(write_mod.first_sentences_within("Un home entra. Seu a taula.", 3),
+                         "Un home entra.")
+
+    def test_none_when_first_does_not_fit(self):
+        self.assertIsNone(write_mod.first_sentences_within("Un home gran entra. Seu.", 2))
+
+    def test_none_for_single_sentence(self):
+        self.assertIsNone(write_mod.first_sentences_within("Un home entra", 5))
 
 
 if __name__ == "__main__":

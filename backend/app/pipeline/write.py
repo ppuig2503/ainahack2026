@@ -10,6 +10,7 @@ pide acortar (hasta WRITE_MAX_SHORTEN_TRIES veces); el exceso residual lo absorb
 from __future__ import annotations
 
 import math
+import re
 
 from backend.app.clients import aina
 from backend.app.config import (
@@ -60,19 +61,13 @@ def clean(text: str) -> str:
 
 def build_prompt(vision: VisionResult, decision: Decision,
                  budget_words: int) -> list[dict]:
-    """Mensajes para ALIA; si toca leer texto en pantalla, debe ir literal."""
+    """Mensajes para ALIA (el texto en pantalla literal no pasa por aquí)."""
     target = max(1, budget_words - WRITE_WORD_MARGIN)
     user = (
         f"Descripció de l'escena (en anglès): {vision.description}\n"
         f"Escriu l'audiodescripció en català amb unes {target} paraules; "
         f"el màxim absolut és {budget_words} paraules. Usa només fets de la descripció."
     )
-    if decision.tipo == "text" and vision.on_screen_text:
-        user += (
-            "\nLa frase ha de llegir literalment el text que apareix en pantalla "
-            "(per exemple: «Apareix el text: ...»), sense traduir-lo ni "
-            f"modificar-lo: {vision.on_screen_text}"
-        )
     return [{"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": user}]
 
@@ -92,13 +87,34 @@ def shorten(text: str, budget_words: int) -> str:
     return clean(raw)
 
 
+SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
+
+
+def first_sentences_within(text: str, budget_words: int) -> str | None:
+    """Mayor prefijo de frases enteras que cabe en el presupuesto; None si no hay."""
+    sentences = SENTENCE_SPLIT.split(text.strip())
+    if len(sentences) < 2:
+        return None
+    for end in range(len(sentences) - 1, 0, -1):
+        candidate = " ".join(sentences[:end])
+        if count_words(candidate) <= budget_words:
+            return candidate
+    first = sentences[0]
+    return first if count_words(first) <= budget_words else None
+
+
 def write(vision: VisionResult, decision: Decision, budget_words: int) -> str:
-    """Redacta la frase en catalán y la acorta (con reintentos) si pasa del presupuesto."""
+    """Redacta la frase en catalán; acorta con reintentos y, si no basta, recorta por frases."""
+    if decision.tipo == "text" and vision.on_screen_text.strip():
+        normalized = " ".join(vision.on_screen_text.split())
+        return clean(f"Apareix el text: {normalized}")
     raw = aina.chat(build_prompt(vision, decision, budget_words),
                     temperature=0.1, max_tokens=WRITE_MAX_TOKENS)
     text = clean(raw)
     for _ in range(WRITE_MAX_SHORTEN_TRIES):
         if count_words(text) <= budget_words:
-            break
+            return text
         text = shorten(text, budget_words)
+    if count_words(text) > budget_words:
+        text = first_sentences_within(text, budget_words) or text
     return text
