@@ -64,7 +64,7 @@ Sobre el mismo motor se añade:
 | `whisper-large-v3-ca` | AINA | Transcripción (contexto en F1, doblaje en F2) |
 | `salamandra-ta-7b` | AINA | Traducción es/en → ca (F2) |
 
-Todos los modelos de AINA se llaman a través de `https://api.helmcode.com/v1` (compatible con el SDK de OpenAI).
+Todos los modelos de AINA se llaman a través de `https://hackathon-api.applied-intelligence.bsc.es/v1` (compatible con el SDK de OpenAI).
 La clave de AINA vive solo en el servidor.
 
 ## Puesta en marcha
@@ -83,5 +83,6 @@ En [`docs/`](docs/):
 
 - `Descriu - AINA Hack 2026.pdf`: propuesta técnica completa.
 - `Descriu - propuesta por fases AINA Hack 2026.pdf`: plan por fases (MVP y proyecto final).
+- `Descriu - tareas Fase 1 (MVP).pdf`: desglose de tareas del MVP.
 - `aina-hack-2026-guia-models.html`: guía oficial de modelos y API del hackathon.
 - `Reptes-i-recomanacions-AinaHack2026.pdf`: retos y recomendaciones del hackathon.
