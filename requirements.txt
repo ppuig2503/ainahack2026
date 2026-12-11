@@ -1,0 +1,22 @@
+# API
+fastapi>=0.115
+uvicorn[standard]>=0.30
+python-multipart>=0.0.9
+websockets>=12.0
+
+# Clientes de modelos
+openai>=1.40          # AINA (API compatible con OpenAI): alia-40b, matxa-tts-ca, whisper, salamandra
+google-genai>=1.0     # Gemini (visión)
+requests>=2.31        # catdecide-1 (/systemone no está en el SDK de OpenAI)
+python-dotenv>=1.0
+
+# Vídeo y audio
+ffmpeg-python>=0.2    # requiere ffmpeg instalado en el sistema (brew install ffmpeg)
+scenedetect[opencv]>=0.6
+silero-vad>=5.1
+torch>=2.2
+torchaudio>=2.2
+soundfile>=0.12
+pydub>=0.25
+numpy
+pillow

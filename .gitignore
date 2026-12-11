@@ -1,0 +1,24 @@
+# Secretos
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+
+# Datos generados
+cache/
+media/
+*.wav
+*.mp3
+*.mp4
+
+# SO / editores
+.DS_Store
+.vscode/
+.idea/
