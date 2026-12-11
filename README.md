@@ -79,13 +79,12 @@ Definido en `backend/app/schemas.py`. `POST /process` devuelve un `Manifest`:
 
 | Componente | Rol en Descriu | Licencia |
 |---|---|---|
-| Gemini 3.8 Flash (Google, API externa) | Visión: describe fotogramas y extrae el texto prominente en pantalla | |
-| ffmpeg | Extracción de audio y fotogramas | |
+| Gemini 3.8 Flash (Google, API externa) | Visión: describe fotogramas y extrae el texto prominente en pantalla | Propietaria (API de Google, términos de Gemini API) |
+| ffmpeg | Extracción de audio y fotogramas | LGPL-2.1+ (GPL según la compilación) |
 | PySceneDetect | Detección de planos | BSD-3-Clause |
-| Silero-VAD | Detección de voz y huecos | |
+| Silero-VAD | Detección de voz y huecos | MIT |
 | num2words | Números a palabras antes de sintetizar | LGPL |
 
-Las licencias vacías no se han podido verificar a partir de los metadatos de los paquetes.
 
 ## Puesta en marcha
 
