@@ -147,5 +147,29 @@ class FirstSentencesTests(unittest.TestCase):
         self.assertIsNone(write_mod.first_sentences_within("Un home entra", 5))
 
 
+class TextWithoutContentTests(unittest.TestCase):
+    def test_positive_when_text_mentioned_and_empty(self):
+        v = VisionResult(description="Gold text appears on a dark background", on_screen_text="")
+        self.assertTrue(write_mod.mentions_text_without_content(v))
+
+    def test_case_insensitive(self):
+        v = VisionResult(description="Opening CREDITS roll", on_screen_text="")
+        self.assertTrue(write_mod.mentions_text_without_content(v))
+
+    def test_negative_when_on_screen_text_present(self):
+        v = VisionResult(description="Gold text appears", on_screen_text="PA NEGRE")
+        self.assertFalse(write_mod.mentions_text_without_content(v))
+
+    def test_word_boundary_context_is_not_text(self):
+        v = VisionResult(description="A man walks in a rural context", on_screen_text="")
+        self.assertFalse(write_mod.mentions_text_without_content(v))
+
+    def test_write_returns_empty_without_calling_aina(self):
+        v = VisionResult(description="Gold text appears on a dark background", on_screen_text="")
+        with mock.patch.object(write_mod.aina, "chat") as chat:
+            self.assertEqual(write_mod.write(v, make_decision(), 8), "")
+        chat.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

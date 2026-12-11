@@ -161,3 +161,12 @@ def test_api_routes():
     assert r.status_code == 200 and r.headers["content-type"] == "video/mp4"
     assert client.get("/media/no_existeix/video.mp4").status_code == 404
     assert {v["id"] for v in client.get("/videos").json()} >= {"merli", "pa_negre", "plats_bruts"}
+
+
+def test_empty_write_skips_speak(video, tmp_path):
+    calls = []
+    steps = fake_steps(calls)
+    steps.write = lambda vis, dec, budget: "  "
+    m = run(video, tmp_path, steps)
+    assert m.segments == []
+    assert "speak" not in calls

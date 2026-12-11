@@ -42,6 +42,9 @@ def _process_gap(name, video, gap, prev, force_text=False):
     start = perf_counter()
     sentence = write(vision, decision, budget)
     latency = perf_counter() - start
+    if not sentence.strip():
+        print("  skipped: text without content")
+        return prev
     print("  CA:", sentence)
     print(f"  paraules: {count_words(sentence)}/{budget} ({latency:.1f}s ALIA)")
     return PrevDescription(text=vision.description, end=gap.end)

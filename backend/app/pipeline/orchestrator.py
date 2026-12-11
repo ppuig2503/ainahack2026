@@ -238,6 +238,9 @@ async def _write_speak(steps: Steps, gap: Gap, vis: VisionResult, dec: Decision,
     max_seconds = gap.duration if dec.mode == "duck" else None
     try:
         text = await _call("write", steps.write, vis, dec, budget, timing=timing)
+        if not text.strip():
+            log.info("write devolvió texto vacío en hueco %d: se omite", i)
+            return None
         audio = await _call("speak", steps.speak, text, max_seconds, timing=timing)
     except Exception as exc:  # noqa: BLE001
         log.error("write/speak falló en hueco %d: se descarta: %s", i, exc)

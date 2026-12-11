@@ -38,6 +38,9 @@ def _process_gap(name, video, gap, prev, force_text=False):
     if not decision.describe:
         return prev
     sentence = write(vision, decision, budget_words(gap, decision.mode))
+    if not sentence.strip():
+        print("  skipped: text without content")
+        return prev
     max_seconds = gap.duration if decision.mode == "duck" else None
     result = speak(sentence, max_seconds)
     OUT_DIR.mkdir(parents=True, exist_ok=True)

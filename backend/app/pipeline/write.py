@@ -9,6 +9,7 @@ pide acortar (hasta WRITE_MAX_SHORTEN_TRIES veces); el exceso residual lo absorb
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 
@@ -23,6 +24,12 @@ from backend.app.config import (
 from backend.app.pipeline.decide import Decision
 from backend.app.pipeline.gaps import Gap
 from backend.app.pipeline.vision import VisionResult
+
+log = logging.getLogger("descriu.pipeline")
+
+TEXT_KEYWORDS = ("text", "title", "titles", "words", "letters", "lettering",
+                 "credits", "caption", "captions", "writing", "logo")
+TEXT_MENTION = re.compile(r"\b(?:" + "|".join(TEXT_KEYWORDS) + r")\b", re.IGNORECASE)
 
 QUOTE_CHARS = " \t\"'«»“”‘’"
 
@@ -103,11 +110,20 @@ def first_sentences_within(text: str, budget_words: int) -> str | None:
     return first if count_words(first) <= budget_words else None
 
 
+def mentions_text_without_content(vision: VisionResult) -> bool:
+    """La descripción habla de texto en pantalla pero no se pudo leer."""
+    return (not vision.on_screen_text.strip()
+            and TEXT_MENTION.search(vision.description) is not None)
+
+
 def write(vision: VisionResult, decision: Decision, budget_words: int) -> str:
     """Redacta la frase en catalán; acorta con reintentos y, si no basta, recorta por frases."""
     if decision.tipo == "text" and vision.on_screen_text.strip():
         normalized = " ".join(vision.on_screen_text.split())
         return clean(f"Apareix el text: {normalized}")
+    if mentions_text_without_content(vision):
+        log.info("write: la descripción menciona texto sin contenido legible; se omite")
+        return ""
     raw = aina.chat(build_prompt(vision, decision, budget_words),
                     temperature=0.1, max_tokens=WRITE_MAX_TOKENS)
     text = clean(raw)
