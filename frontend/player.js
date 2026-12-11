@@ -324,7 +324,7 @@
     return s.length > MAX_TITLE ? s.slice(0, MAX_TITLE - 1).trimEnd() + "…" : s;
   }
   const optionLabel = (v) =>
-    (v.processed ? "✓ " : "") + (VIDEOS[v.id] ? VIDEOS[v.id].title : prettifyId(v.id)) +
+    (VIDEOS[v.id] ? VIDEOS[v.id].title : prettifyId(v.id)) +
     (v.processed ? " (processat)" : "");
 
   // El menú es construeix a partir del backend (GET /videos).

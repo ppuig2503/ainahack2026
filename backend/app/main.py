@@ -25,7 +25,7 @@ from .pipeline.orchestrator import process
 from .schemas import Manifest
 
 log = logging.getLogger("descriu.api")
-_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+_ID_RE = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._-]*$")
 
 app = FastAPI(title="Descriu", version="0.1.0", description="Audiodescripción en catalán con AINA")
 
@@ -55,7 +55,7 @@ def uploads_dir() -> Path:
 
 def find_video(video_id: str) -> Path:
     """Ruta del vídeo de demo o subido; 404 si el id no es válido o no existe."""
-    if _ID_RE.match(video_id):
+    if _ID_RE.match(video_id) and ".." not in video_id:
         for d in (settings.videos_dir, uploads_dir()):
             path = d / f"{video_id}.mp4"
             if path.is_file():
