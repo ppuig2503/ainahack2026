@@ -1,0 +1,101 @@
+"""Configuración de Descriu: lee las claves y parámetros del entorno (.env).
+
+Las claves NUNCA se escriben en código ni se envían al navegador. Este módulo
+es el único sitio donde se leen; el resto del backend importa `settings`.
+
+Nombres de variables aceptados para la clave de AINA: `AINA_API_KEY` o, si no
+existe, `HELMCODE_API_KEY` (el nombre de la guía oficial del hackathon).
+Para el modelo de visión: `GEMINI_VISION_MODEL` o `GEMINI_MODEL`.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+# Raíz del repositorio: backend/app/config.py -> ../../
+ROOT_DIR = Path(__file__).resolve().parents[2]
+load_dotenv(ROOT_DIR / ".env")
+
+
+def _env(*names: str, default: str = "") -> str:
+    """Devuelve el primer valor no vacío entre varias variables de entorno."""
+    for name in names:
+        value = os.getenv(name)
+        if value:
+            return value.strip()
+    return default
+
+
+def _env_float(name: str, default: float) -> float:
+    value = os.getenv(name)
+    return float(value) if value else default
+
+
+def _env_int(name: str, default: int) -> int:
+    value = os.getenv(name)
+    return int(value) if value else default
+
+
+# --- Constantes del pipeline (las ajustan T6, T11 y T17) -------------------
+
+# Palabras por segundo de Matxa a speed 1.0 (T6 la mide y la fija aquí).
+WORDS_PER_SECOND: float = 2.5
+# Duración mínima de un hueco sin voz para describirlo (T17 la calibra).
+MIN_GAP_SECONDS: float = 2.0
+# Umbrales de decisión de T11 (hueco corto / largo, en segundos).
+DECIDE_SHORT_GAP_SECONDS: float = 4.0
+DECIDE_LONG_GAP_SECONDS: float = 10.0
+# Volumen del vídeo durante una descripción en modo "duck" (lo aplica el reproductor).
+DUCK_VOLUME: float = 0.25
+# Speed máximo de Matxa antes de acortar el texto (T13).
+TTS_MAX_SPEED: float = 1.2
+
+
+@dataclass(frozen=True)
+class Settings:
+    # AINA (API compatible con OpenAI)
+    aina_api_key: str = field(default_factory=lambda: _env("AINA_API_KEY", "HELMCODE_API_KEY"))
+    aina_base_url: str = field(
+        default_factory=lambda: _env(
+            "AINA_BASE_URL", default="https://hackathon-api.applied-intelligence.bsc.es/v1"
+        ).rstrip("/")
+    )
+    aina_llm_model: str = field(default_factory=lambda: _env("AINA_LLM_MODEL", default="alia-40b"))
+    aina_decide_model: str = field(default_factory=lambda: _env("AINA_DECIDE_MODEL", default="catdecide-1"))
+    aina_tts_model: str = field(default_factory=lambda: _env("AINA_TTS_MODEL", default="matxa-tts-ca"))
+    aina_tts_voice: str = field(default_factory=lambda: _env("AINA_TTS_VOICE", default="2"))
+    aina_asr_model: str = field(default_factory=lambda: _env("AINA_ASR_MODEL", default="whisper-large-v3-ca"))
+    aina_translate_model: str = field(
+        default_factory=lambda: _env("AINA_TRANSLATE_MODEL", default="salamandra-ta-7b")
+    )
+    aina_timeout: float = field(default_factory=lambda: _env_float("AINA_TIMEOUT", 180.0))
+    aina_max_retries: int = field(default_factory=lambda: _env_int("AINA_MAX_RETRIES", 3))
+
+    # Gemini (visión)
+    gemini_api_key: str = field(default_factory=lambda: _env("GEMINI_API_KEY"))
+    gemini_model: str = field(
+        default_factory=lambda: _env("GEMINI_VISION_MODEL", "GEMINI_MODEL", default="gemini-3.8-flash")
+    )
+
+    # App
+    host: str = field(default_factory=lambda: _env("HOST", default="0.0.0.0"))
+    port: int = field(default_factory=lambda: _env_int("PORT", 8000))
+    max_concurrency: int = field(default_factory=lambda: _env_int("MAX_CONCURRENCY", 4))
+    videos_dir: Path = field(default_factory=lambda: ROOT_DIR / _env("VIDEOS_DIR", default="data/videos"))
+    cache_dir: Path = field(default_factory=lambda: ROOT_DIR / _env("CACHE_DIR", default="data/cache"))
+    frontend_dir: Path = ROOT_DIR / "frontend"
+
+    @property
+    def has_aina_key(self) -> bool:
+        return bool(self.aina_api_key)
+
+    @property
+    def has_gemini_key(self) -> bool:
+        return bool(self.gemini_api_key)
+
+
+settings = Settings()
