@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="ca">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Descriu · Reproductor amb audiodescripció</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#player">Salta al reproductor</a>
+
+  <!-- Icones pròpies (SVG en línia, sense dependències) -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.2-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></symbol>
+    <symbol id="i-vol" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 9.5l5 5m0-5l-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-prev" viewBox="0 0 24 24"><path d="M7 6h2v12H7zM10.5 12l8 6V6z"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="M15 6h2v12h-2zM13.5 12l-8 6V6z"/></symbol>
+    <symbol id="i-ext" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm-2 5h1.6v8H10zm3 0h1.6v8H13z"/></symbol>
+    <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-exitfull" viewBox="0 0 24 24"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-replay" viewBox="0 0 24 24"><path d="M12 5V2L7 6l5 4V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z"/></symbol>
+  </svg>
+
+  <header class="masthead">
+    <a class="brand" href="/" aria-label="Descriu, inici">
+      <span class="brand-mark" aria-hidden="true">AD</span>
+      <span class="brand-name">Descriu</span>
+    </a>
+
+    <section class="pick" aria-label="Selecció de vídeo">
+      <label for="video-select" class="visually-hidden">Vídeo de demostració</label>
+      <select id="video-select">
+        <option value="pa_negre">Pa negre (tràiler)</option>
+        <option value="plats_bruts">Plats Bruts</option>
+        <option value="merli">Merlí</option>
+      </select>
+      <button id="process-btn" type="button" class="pill pill-primary">Genera l'audiodescripció</button>
+    </section>
+
+    <div id="process-status" class="process-status" role="status" aria-live="polite" hidden>
+      <span class="spinner" id="process-progress" aria-hidden="true"></span>
+      <span id="process-text"></span>
+    </div>
+  </header>
+
+  <main class="watch" id="main">
+    <div class="primary">
+      <section id="player" class="player paused" aria-label="Reproductor" tabindex="-1">
+        <video id="video" preload="metadata" playsinline crossorigin="anonymous"
+               aria-describedby="shortcuts-help"></video>
+
+        <div id="ad-caption" class="ad-caption" aria-hidden="true" hidden></div>
+        <div id="ad-chip" class="ad-chip" aria-hidden="true" hidden>
+          <span class="ad-chip-dot"></span><span id="ad-chip-text">Audiodescripció</span>
+        </div>
+        <div id="center-flash" class="center-flash" aria-hidden="true"><svg><use href="#i-play"/></svg></div>
+
+        <div class="chrome" id="chrome">
+          <div id="seek" class="seek" role="slider" tabindex="0" aria-label="Posició del vídeo"
+               aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" aria-valuetext="0:00">
+            <div class="seek-track">
+              <div id="seek-buffer" class="seek-buffer"></div>
+              <div id="seek-markers" class="seek-markers"></div>
+              <div id="seek-fill" class="seek-fill"></div>
+            </div>
+            <div id="seek-thumb" class="seek-thumb"></div>
+            <div id="seek-tip" class="seek-tip" aria-hidden="true" hidden>
+              <span id="seek-tip-title" class="seek-tip-title"></span>
+              <span id="seek-tip-time"></span>
+            </div>
+          </div>
+
+          <div class="bar">
+            <div class="bar-left">
+              <button id="play-btn" type="button" class="icon-btn" aria-label="Reprodueix (K)">
+                <svg><use href="#i-play"/></svg>
+              </button>
+              <button id="prev-ad" type="button" class="icon-btn" aria-label="Descripció anterior">
+                <svg><use href="#i-prev"/></svg>
+              </button>
+              <button id="next-ad" type="button" class="icon-btn" aria-label="Descripció següent">
+                <svg><use href="#i-next"/></svg>
+              </button>
+              <div class="volume">
+                <button id="mute-btn" type="button" class="icon-btn" aria-label="Silencia (M)">
+                  <svg><use href="#i-vol"/></svg>
+                </button>
+                <input id="volume" type="range" min="0" max="1" step="0.05" value="1"
+                       aria-label="Volum del vídeo">
+              </div>
+              <span class="time" aria-hidden="true"><span id="time-cur">0:00</span> / <span id="time-dur">0:00</span></span>
+              <span id="chapter" class="chapter" aria-hidden="true"></span>
+            </div>
+
+            <div class="bar-right">
+              <button id="replay-btn" type="button" class="icon-btn" aria-label="Repeteix l'última descripció (R)">
+                <svg><use href="#i-replay"/></svg>
+              </button>
+              <button id="ad-toggle" type="button" class="icon-btn ad-btn" aria-pressed="true"
+                      aria-label="Audiodescripció (D)">
+                <span class="ad-badge" aria-hidden="true">AD</span>
+              </button>
+              <button id="extended-toggle" type="button" class="icon-btn toggle-btn" aria-pressed="false"
+                      aria-label="Mode estès (E)" aria-describedby="extended-help">
+                <svg><use href="#i-ext"/></svg>
+              </button>
+              <label class="ad-vol" title="Volum de la descripció">
+                <span class="visually-hidden">Volum de la descripció</span>
+                <span class="ad-vol-label" aria-hidden="true">Veu</span>
+                <input id="ad-volume" type="range" min="0" max="1" step="0.05" value="1">
+              </label>
+              <button id="full-btn" type="button" class="icon-btn" aria-label="Pantalla completa (F)">
+                <svg><use href="#i-full"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+        <span id="extended-help" class="visually-hidden">
+          Quan és actiu, el vídeo es pausa durant cada descripció i es reprèn sol.
+          Quan no ho és, cada descripció fa servir el mode que indica el manifest.
+        </span>
+      </section>
+
+      <h1 id="video-title" class="video-title">Pa negre (tràiler)</h1>
+      <div class="meta-row">
+        <div class="meta-actions">
+          <span class="chip" id="chip-mode">Atenuació automàtica</span>
+          <span class="chip" id="chip-count">Sense descripcions</span>
+        </div>
+      </div>
+
+      <section class="about" aria-labelledby="about-title">
+        <h2 id="about-title" class="about-head"><span id="video-meta">0:00</span> · Català</h2>
+        <p id="video-desc" class="about-text"></p>
+        <p id="player-status" class="player-status" role="status" aria-live="polite"></p>
+        <h3 class="about-sub">Dreceres de teclat</h3>
+        <ul id="shortcuts-help" class="shortcuts">
+          <li><kbd>D</kbd> audiodescripció</li>
+          <li><kbd>E</kbd> mode estès</li>
+          <li><kbd>K</kbd> o <kbd>Espai</kbd> reprodueix / pausa</li>
+          <li><kbd>J</kbd> / <kbd>L</kbd> ±5 segons</li>
+          <li><kbd>R</kbd> repeteix la descripció</li>
+          <li><kbd>M</kbd> silencia</li>
+          <li><kbd>F</kbd> pantalla completa</li>
+        </ul>
+      </section>
+    </div>
+
+    <aside class="secondary" aria-labelledby="segments-title">
+      <div class="panel">
+        <div class="panel-head">
+          <h2 id="segments-title">Descripcions <span id="segments-count" class="count"></span></h2>
+          <span class="panel-sub">Toca una descripció per anar-hi</span>
+        </div>
+        <p id="segments-empty" class="panel-empty">
+          Prem «Genera l'audiodescripció» per crear les descripcions d'aquest vídeo.
+        </p>
+        <ol id="segments-list" class="segments-list"></ol>
+      </div>
+    </aside>
+  </main>
+
+  <audio id="ad-audio" preload="auto"></audio>
+  <script src="player.js"></script>
+</body>
+</html>
