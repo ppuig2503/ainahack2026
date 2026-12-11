@@ -21,3 +21,4 @@ soundfile>=0.12
 pydub>=0.25
 numpy
 pillow
+num2words>=0.5.13
