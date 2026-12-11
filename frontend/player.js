@@ -37,8 +37,34 @@
   const list = $("segments-list");
   const listEmpty = $("segments-empty");
   const count = $("segments-count");
-  const timeline = $("timeline");
-  const timelineProgress = $("timeline-progress");
+  const player = $("player");
+  const adChip = $("ad-chip");
+  const adChipText = $("ad-chip-text");
+  const centerFlash = $("center-flash");
+  const spinner = $("process-progress");
+  const seek = $("seek");
+  const seekFill = $("seek-fill");
+  const seekBuffer = $("seek-buffer");
+  const seekThumb = $("seek-thumb");
+  const seekMarkers = $("seek-markers");
+  const seekTip = $("seek-tip");
+  const seekTipTitle = $("seek-tip-title");
+  const seekTipTime = $("seek-tip-time");
+  const playBtn = $("play-btn");
+  const prevAd = $("prev-ad");
+  const nextAd = $("next-ad");
+  const muteBtn = $("mute-btn");
+  const volumeInput = $("volume");
+  const timeCur = $("time-cur");
+  const timeDur = $("time-dur");
+  const chapter = $("chapter");
+  const replayBtn = $("replay-btn");
+  const fullBtn = $("full-btn");
+  const videoTitle = $("video-title");
+  const videoDesc = $("video-desc");
+  const videoMeta = $("video-meta");
+  const chipMode = $("chip-mode");
+  const chipCount = $("chip-count");
 
   // --- Estat ----------------------------------------------------------------
   const state = {
@@ -57,10 +83,9 @@
   };
 
   // --- Utilitats ------------------------------------------------------------
-  const fmt = (s) => {
-    const m = Math.floor(s / 60);
-    const sec = (s % 60).toFixed(1).padStart(4, "0");
-    return `${m}:${sec}`;
+  const fmtClock = (s) => {
+    s = Math.max(0, Math.floor(s || 0));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
   };
   const announce = (msg) => {
     // Es buida primer perquè el lector de pantalla torni a llegir missatges iguals.
@@ -284,28 +309,52 @@
     track.track.mode = "hidden";
   }
 
-  // --- Interfície: subtítol, llista, línia de temps -----------------------
+  // --- Interfície: subtítol, llista, barra de progrés ---------------------
+  const VIDEOS = {
+    pa_negre: { title: "Pa negre (tràiler)", desc: "Tràiler de la pel·lícula d'Agustí Villaronga (2010). Diàleg, música i plans sense veu: bon candidat per a l'audiodescripció amb atenuació." },
+    plats_bruts: { title: "Plats Bruts: el dia de Nadal", desc: "Escena de la sèrie de TV3 amb molta acció visual mentre en David i en Lopes paren la taula de Nadal." },
+    merli: { title: "Merlí: «Pensau per vosaltres mateixos»", desc: "Escena gairebé tota de diàleg. L'únic silenci útil és al final: serveix per provar el mode estès." },
+  };
+
   function showCaption(seg) {
     caption.textContent = segText(seg);
     caption.classList.toggle("review", !!seg.review);
     caption.hidden = false;
+    adChip.classList.toggle("review", !!seg.review);
+    adChipText.textContent = seg.review ? "Audiodescripció · per revisar" : "Audiodescripció";
+    adChip.hidden = false;
   }
-  function hideCaption() { caption.hidden = true; }
+  function hideCaption() { caption.hidden = true; adChip.hidden = true; }
 
   function highlight(index) {
     list.querySelectorAll("li").forEach((li) =>
       li.classList.toggle("speaking", Number(li.dataset.index) === index));
-    timeline.querySelectorAll(".marker").forEach((m) =>
+    seekMarkers.querySelectorAll(".seek-marker").forEach((m) =>
       m.classList.toggle("speaking", Number(m.dataset.index) === index));
+  }
+
+  const duration = () => video.duration || (state.manifest && state.manifest.duration) || 0;
+
+  function renderMarkers() {
+    seekMarkers.innerHTML = "";
+    const d = duration();
+    if (!d) return;
+    state.segments.forEach((seg, i) => {
+      const m = document.createElement("div");
+      m.className = "seek-marker" + (seg.review ? " review" : "");
+      m.dataset.index = i;
+      m.style.left = `${(seg.start / d) * 100}%`;
+      m.style.width = `${((seg.end - seg.start) / d) * 100}%`;
+      seekMarkers.appendChild(m);
+    });
   }
 
   function renderSegments() {
     const segs = state.segments;
     list.innerHTML = "";
-    timeline.querySelectorAll(".marker").forEach((m) => m.remove());
     listEmpty.hidden = segs.length > 0;
-    count.textContent = segs.length ? `(${segs.length})` : "";
-    const duration = (state.manifest && state.manifest.duration) || video.duration || 1;
+    count.textContent = segs.length ? `· ${segs.length}` : "";
+    chipCount.textContent = segs.length ? `${segs.length} descripcions` : "Sense descripcions";
 
     segs.forEach((seg, i) => {
       const li = document.createElement("li");
@@ -316,14 +365,22 @@
       btn.type = "button";
       btn.className = "segment-btn";
       btn.setAttribute("aria-label",
-        `Vés a ${fmt(seg.start)}: ${segText(seg)}${seg.review ? ". Pendent de revisió" : ""}`);
+        `Vés a ${fmtClock(seg.start)}: ${segText(seg)}${seg.review ? ". Pendent de revisió" : ""}`);
       btn.innerHTML = `
-        <span class="seg-time">${fmt(seg.start)}–${fmt(seg.end)}</span>
-        <span class="seg-text"></span>
-        <span class="seg-meta">
-          <span class="badge mode">${seg.mode === "pause" ? "pausa" : "atenua"}</span>
-          <span class="badge conf" title="Confiança">${Math.round(seg.confidence * 100)} %</span>
-          ${seg.review ? '<span class="badge review">⚠ Revisar</span>' : ""}
+        <span class="seg-thumb" aria-hidden="true">
+          <span class="ad-badge">AD</span>
+          <span class="seg-time">${fmtClock(seg.start)}</span>
+        </span>
+        <span class="seg-body">
+          <span class="seg-text"></span>
+          <span class="seg-meta">
+            <span>${(seg.end - seg.start).toFixed(1)} s</span>
+            <span>·</span>
+            <span>${seg.mode === "pause" ? "pausa el vídeo" : "atenua el vídeo"}</span>
+            <span>·</span>
+            <span title="Confiança">${Math.round(seg.confidence * 100)} %</span>
+            ${seg.review ? '<span class="badge review">Per revisar</span>' : ""}
+          </span>
         </span>`;
       btn.querySelector(".seg-text").textContent = segText(seg);
       btn.addEventListener("click", () => {
@@ -332,19 +389,29 @@
       });
       li.appendChild(btn);
       list.appendChild(li);
-
-      const marker = document.createElement("div");
-      marker.className = "marker" + (seg.review ? " review" : "");
-      marker.dataset.index = i;
-      marker.style.left = `${(seg.start / duration) * 100}%`;
-      marker.style.width = `${((seg.end - seg.start) / duration) * 100}%`;
-      timeline.appendChild(marker);
     });
+    renderMarkers();
+  }
+
+  function segmentAt(t) {
+    return state.segments.findIndex((s) => t >= s.start && t < s.end);
   }
 
   function updateTimeline() {
-    const d = video.duration || (state.manifest && state.manifest.duration) || 1;
-    timelineProgress.style.width = `${(video.currentTime / d) * 100}%`;
+    const d = duration();
+    const t = video.currentTime;
+    const pct = d ? (t / d) * 100 : 0;
+    seekFill.style.width = `${pct}%`;
+    seekThumb.style.left = `${pct}%`;
+    if (video.buffered.length && d) {
+      seekBuffer.style.width = `${(video.buffered.end(video.buffered.length - 1) / d) * 100}%`;
+    }
+    timeCur.textContent = fmtClock(t);
+    seek.setAttribute("aria-valuenow", String(Math.round(t)));
+    seek.setAttribute("aria-valuetext", `${fmtClock(t)} de ${fmtClock(d)}`);
+    // Com un capítol: mostra la descripció del tram on som.
+    const i = segmentAt(t);
+    chapter.textContent = i >= 0 ? segText(state.segments[i]) : "";
   }
 
   // --- Càrrega de vídeo i manifest ----------------------------------------
@@ -361,7 +428,13 @@
     video.querySelectorAll("track").forEach((t) => t.remove());
     video.src = videoUrl(id);
     video.load();
+    const info = VIDEOS[id] || { title: id, desc: "" };
+    videoTitle.textContent = info.title;
+    videoDesc.textContent = info.desc;
+    document.title = `${info.title} · Descriu`;
+    processStatus.hidden = true;
     renderSegments();
+    updateTimeline();
   }
 
   function loadManifest(manifest) {
@@ -380,7 +453,7 @@
     processBtn.disabled = true;
     processBtn.setAttribute("aria-busy", "true");
     processStatus.hidden = false;
-    processStatus.querySelector("progress").hidden = false;
+    spinner.hidden = false;
     const t0 = performance.now();
     const timer = setInterval(() => {
       processText.textContent = `Processant… ${Math.round((performance.now() - t0) / 1000)} s`;
@@ -410,10 +483,10 @@
       const n = state.segments.length;
       const secs = ((performance.now() - t0) / 1000).toFixed(1);
       const msg = source === "prova"
-        ? `Manifest de prova carregat: ${n} descripcions.`
-        : `Fet en ${secs} s: ${n} descripcions.`;
+        ? `Manifest de prova: ${n} descripcions`
+        : `Fet en ${secs} s: ${n} descripcions`;
       processText.textContent = msg;
-      announce(msg);
+      announce(`${msg}.`);
     } catch (err) {
       processText.textContent = `Error: ${err.message}`;
       announce(`Error en processar el vídeo: ${err.message}`);
@@ -421,11 +494,11 @@
       clearInterval(timer);
       processBtn.disabled = false;
       processBtn.removeAttribute("aria-busy");
-      processStatus.querySelector("progress").hidden = true;
+      spinner.hidden = true;
     }
   }
 
-  // --- Controls -----------------------------------------------------------
+  // --- Controls de l'audiodescripció --------------------------------------
   function setAdEnabled(on) {
     state.adEnabled = on;
     adToggle.setAttribute("aria-pressed", String(on));
@@ -441,6 +514,7 @@
   function setExtended(on) {
     state.extended = on;
     extendedToggle.setAttribute("aria-pressed", String(on));
+    chipMode.textContent = on ? "Mode estès: pausa" : "Atenuació automàtica";
     announce(on ? "Mode estès activat: el vídeo es pausarà en cada descripció"
                 : "Mode estès desactivat");
   }
@@ -453,6 +527,149 @@
     playSegment(i);
   }
 
+  function jumpAd(dir) {
+    const t = video.currentTime;
+    const segs = state.segments;
+    if (!segs.length) return announce("Encara no hi ha descripcions");
+    let target;
+    if (dir > 0) target = segs.find((s) => s.start > t + 0.25);
+    else target = [...segs].reverse().find((s) => s.start < t - 1.5);
+    if (!target) return announce(dir > 0 ? "No hi ha més descripcions" : "No hi ha descripcions anteriors");
+    video.currentTime = target.start;
+  }
+
+  // --- Controls del reproductor (propis, accessibles) ---------------------
+  function setIcon(btn, id) { btn.querySelector("use").setAttribute("href", `#${id}`); }
+
+  function togglePlay() { video.paused ? video.play().catch(() => {}) : video.pause(); }
+
+  function flash(icon) {
+    setIcon(centerFlash, icon);
+    centerFlash.classList.remove("show");
+    void centerFlash.offsetWidth;   // reinicia l'animació
+    centerFlash.classList.add("show");
+  }
+
+  function syncPlayState() {
+    const paused = video.paused;
+    player.classList.toggle("paused", paused);
+    setIcon(playBtn, paused ? "i-play" : "i-pause");
+    playBtn.setAttribute("aria-label", paused ? "Reprodueix (K)" : "Pausa (K)");
+  }
+
+  function syncVolume() {
+    const muted = video.muted || state.userVolume === 0;
+    setIcon(muteBtn, muted ? "i-mute" : "i-vol");
+    muteBtn.setAttribute("aria-label", muted ? "Activa el so (M)" : "Silencia (M)");
+    if (!state.ramping && !state.active) volumeInput.value = video.muted ? 0 : state.userVolume;
+  }
+
+  function toggleFullscreen() {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else player.requestFullscreen && player.requestFullscreen().catch(() => {});
+  }
+  document.addEventListener("fullscreenchange", () => {
+    const fs = document.fullscreenElement === player;
+    setIcon(fullBtn, fs ? "i-exitfull" : "i-full");
+    fullBtn.setAttribute("aria-label", fs ? "Surt de la pantalla completa (F)" : "Pantalla completa (F)");
+  });
+
+  // Controls que s'amaguen quan el ratolí no es mou mentre es reprodueix.
+  let idleTimer = 0;
+  function wake() {
+    player.classList.remove("idle");
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => { if (!video.paused) player.classList.add("idle"); }, 2500);
+  }
+  player.addEventListener("mousemove", wake);
+  player.addEventListener("mouseleave", () => { if (!video.paused) player.classList.add("idle"); });
+  player.addEventListener("focusin", wake);
+
+  // Barra de progrés: clic, arrossegar, teclat i tooltip amb la descripció.
+  function timeFromEvent(e) {
+    const r = seek.getBoundingClientRect();
+    const x = Math.min(Math.max(0, e.clientX - r.left), r.width);
+    return { t: (x / r.width) * duration(), x };
+  }
+  function showTip(e) {
+    const { t, x } = timeFromEvent(e);
+    const i = segmentAt(t);
+    seekTipTitle.textContent = i >= 0 ? segText(state.segments[i]) : "";
+    seekTipTime.textContent = fmtClock(t);
+    const r = seek.getBoundingClientRect();
+    seekTip.hidden = false;
+    const half = seekTip.offsetWidth / 2;
+    seekTip.style.left = `${Math.min(Math.max(half, x), r.width - half)}px`;
+  }
+  seek.addEventListener("pointermove", showTip);
+  seek.addEventListener("pointerleave", () => { seekTip.hidden = true; });
+  seek.addEventListener("pointerdown", (e) => {
+    if (!duration()) return;
+    seek.setPointerCapture(e.pointerId);
+    seek.classList.add("dragging");
+    video.currentTime = timeFromEvent(e).t;
+    const move = (ev) => { video.currentTime = timeFromEvent(ev).t; showTip(ev); };
+    const up = () => {
+      seek.classList.remove("dragging");
+      seek.removeEventListener("pointermove", move);
+      seek.removeEventListener("pointerup", up);
+    };
+    seek.addEventListener("pointermove", move);
+    seek.addEventListener("pointerup", up);
+  });
+  seek.addEventListener("keydown", (e) => {
+    const d = duration();
+    let t = video.currentTime;
+    switch (e.key) {
+      case "ArrowLeft": t -= 5; break;
+      case "ArrowRight": t += 5; break;
+      case "PageDown": t -= 10; break;
+      case "PageUp": t += 10; break;
+      case "Home": t = 0; break;
+      case "End": t = d; break;
+      default: return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    video.currentTime = Math.min(Math.max(0, t), d);
+  });
+
+  video.addEventListener("click", () => { togglePlay(); flash(video.paused ? "i-pause" : "i-play"); });
+  video.addEventListener("dblclick", toggleFullscreen);
+  video.addEventListener("play", () => { syncPlayState(); wake(); });
+  video.addEventListener("pause", syncPlayState);
+  video.addEventListener("volumechange", syncVolume);
+  video.addEventListener("progress", updateTimeline);
+  video.addEventListener("loadedmetadata", () => {
+    timeDur.textContent = fmtClock(video.duration);
+    videoMeta.textContent = fmtClock(video.duration);
+    seek.setAttribute("aria-valuemax", String(Math.round(video.duration)));
+    renderMarkers();
+    updateTimeline();
+  });
+
+  playBtn.addEventListener("click", togglePlay);
+  prevAd.addEventListener("click", () => jumpAd(-1));
+  nextAd.addEventListener("click", () => jumpAd(1));
+  muteBtn.addEventListener("click", () => {
+    if (video.muted || state.userVolume === 0) {
+      video.muted = false;
+      if (state.userVolume === 0) { state.userVolume = 1; video.volume = 1; }
+    } else video.muted = true;
+    syncVolume();
+  });
+  volumeInput.addEventListener("input", () => {
+    const v = Number(volumeInput.value);
+    state.userVolume = v;
+    video.muted = v === 0;
+    // Durant una descripció en mode duck, el vídeo continua atenuat respecte del volum nou.
+    const a = state.active;
+    if (!(a && a.mode !== "pause")) video.volume = v;
+    else video.volume = v * DUCK_VOLUME;
+    syncVolume();
+  });
+  fullBtn.addEventListener("click", toggleFullscreen);
+  replayBtn.addEventListener("click", replayLast);
   adToggle.addEventListener("click", () => setAdEnabled(!state.adEnabled));
   extendedToggle.addEventListener("click", () => setExtended(!state.extended));
   adVolume.addEventListener("input", () => { adAudio.volume = Number(adVolume.value); });
@@ -463,15 +680,21 @@
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const tag = (e.target.tagName || "").toLowerCase();
     if (tag === "input" || tag === "select" || tag === "textarea" || e.target.isContentEditable) return;
-    switch (e.key.toLowerCase()) {
+    const key = e.key.toLowerCase();
+    // Espai sobre un botó l'activa; només fa play/pausa fora dels botons.
+    if (key === " " && tag === "button") return;
+    switch (key) {
       case "d": setAdEnabled(!state.adEnabled); break;
       case "e": setExtended(!state.extended); break;
       case "r": replayLast(); break;
-      case "k": video.paused ? video.play().catch(() => {}) : video.pause(); break;
+      case "k": case " ": togglePlay(); flash(video.paused ? "i-pause" : "i-play"); break;
       case "j": video.currentTime = Math.max(0, video.currentTime - 5); break;
-      case "l": video.currentTime = Math.min(video.duration || Infinity, video.currentTime + 5); break;
+      case "l": video.currentTime = Math.min(duration() || Infinity, video.currentTime + 5); break;
+      case "m": muteBtn.click(); break;
+      case "f": toggleFullscreen(); break;
       default: return;
     }
+    wake();
     e.preventDefault();
   });
 
@@ -481,5 +704,6 @@
   // Exposat per a proves i per a T16/T17.
   window.descriu = { state, loadManifest, loadVideo, processVideo, buildVtt };
 
+  syncPlayState();
   loadVideo(videoSelect.value);
 })();
