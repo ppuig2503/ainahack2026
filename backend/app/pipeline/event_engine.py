@@ -220,8 +220,13 @@ class EventEngine:
             text = lines_in_window(lines, *_dialogue_window(gap)) if dialogue_on else context
             timing: dict[str, Any] = {"start": gap.start, "end": gap.end}
             key = any(e.key for e in a.events)
-            dec = key_decision() if key else await _decide(self.steps, gap, vis, text, prev, timing, fallback, i)
-            if config.ENGINE_V4 and not key:  # antes de la memoria: si se fuerza, el reparto se actualiza
+            if key:
+                dec = key_decision()
+            elif config.DECIDE_MODE == "gemini":  # solo Gemini: lo elegido por el planificador se dice
+                dec = gemini_decision(a)
+            else:
+                dec = await _decide(self.steps, gap, vis, text, prev, timing, fallback, i)
+            if config.ENGINE_V4 and not key and config.DECIDE_MODE == "both":  # antes de la memoria: si se fuerza, el reparto se actualiza
                 dec = _enforce_coverage(dec, a, gap, starts, last_said)
             if not (key and config.KEY_PATH == "simple"):  # el momento clave simple no pasa por decisión de reparto
                 dec = await _track_memory(self.steps, memory, vis, dec, timing, i)
@@ -277,6 +282,12 @@ def _enforce_coverage(dec: Decision, a: Assignment, gap: Gap, starts: list[float
     if not (low_density or silent):
         return dec
     return dec.model_copy(update={"describe": True, "review": True, "importance": max(dec.importance, best)})
+
+
+def gemini_decision(a: Assignment) -> Decision:
+    """DECIDE_MODE="gemini": sin CatDecide; se describe con la importancia de Gemini (el modo lo fija el encaje)."""
+    return Decision(describe=True, importance=max(e.importance for e in a.events), review=False, confidence=1.0,
+                    tipo="accio", mode="duck")
 
 
 def key_decision() -> Decision:

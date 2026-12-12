@@ -118,15 +118,17 @@ def _low_ok(e: Event, slot: Slot) -> bool:
 
 def _eligible(e: Event, slot: Slot, cutoff: float, relax: bool = False, strict: bool = False) -> bool:
     """`relax` (v4, densidad baja o mucho rato sin AD): la importancia 1 entra en cualquier hueco;
-    `strict` (v4, densidad máxima): solo importancia >= 2 o momentos clave."""
-    if e.importance <= 0 or (e.t < cutoff - EPS and not e.key):
+    `strict` (v4, densidad máxima): solo importancia >= 2 o momentos clave.
+    Con DECIDE_MODE="cat" la importancia no filtra (solo ordena): decide CatDecide."""
+    cat = config.DECIDE_MODE == "cat"
+    if (e.importance <= 0 and not cat) or (e.t < cutoff - EPS and not e.key):
         return False
     if e.key and slot.duration < KEY_MIN_SLOT_SECONDS - EPS:
         return False  # su frase no cabría: pausa en un corte de frase
     max_age = KEY_MAX_AGE_SECONDS if e.key else EVENT_MAX_AGE
     if e.t > slot.end + EPS or e.t < slot.start - max_age - EPS:
         return False
-    if e.importance >= 2:
+    if e.importance >= 2 or cat:
         return True
     if strict:
         return e.key

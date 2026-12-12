@@ -346,3 +346,43 @@ def test_repeats_detects_same_scene_said_again():
     remember_said(m, "La cuina és fosca.", new_scene=True)
     assert m.said == ["La cuina és fosca."]
     assert VideoMemory.from_json(m.to_json()).said == m.said
+
+# --- DECIDE_MODE (experimento: solo Gemini / solo CatDecide) ---------------------------------
+
+def test_decide_mode_cat_threshold(monkeypatch):
+    from backend.app import config
+    from backend.app.pipeline import decide as d
+    from backend.app.pipeline.gaps import Gap
+
+    gap = Gap(10.0, 12.0, None, None, 0)
+    ans = {"aporta": {"choice": "true", "confidence": 0.7, "decided": False},
+           "importancia": {"choice": "1", "confidence": 0.9, "decided": True},
+           "tipo": {"choice": "accio", "confidence": 0.9, "decided": True},
+           "pausa": {"choice": "false", "confidence": 0.9, "decided": True}}
+    monkeypatch.setattr(config, "DECIDE_MODE", "both")
+    assert not d.apply_rules(ans, gap, None).describe
+    monkeypatch.setattr(config, "DECIDE_MODE", "cat")
+    assert d.apply_rules(ans, gap, None).describe
+    ans["aporta"]["confidence"] = 0.6
+    assert not d.apply_rules(ans, gap, None).describe
+
+
+def test_decide_mode_cat_scheduler_ignores_importance(monkeypatch):
+    from backend.app import config
+    from backend.app.pipeline.events import Event
+    from backend.app.pipeline.scheduler_ad import Slot, _eligible
+
+    e = Event(5.0, "x", importance=0)
+    monkeypatch.setattr(config, "DECIDE_MODE", "both")
+    assert not _eligible(e, Slot(5.0, 6.0), float("-inf"))
+    monkeypatch.setattr(config, "DECIDE_MODE", "cat")
+    assert _eligible(e, Slot(5.0, 6.0), float("-inf"))
+
+
+def test_gemini_decision():
+    from backend.app.pipeline.event_engine import gemini_decision
+    from backend.app.pipeline.events import Event
+    from backend.app.pipeline.scheduler_ad import Assignment, Slot
+
+    dec = gemini_decision(Assignment(Slot(1.0, 3.0), (Event(1.0, "a", importance=1), Event(2.0, "b", importance=2))))
+    assert dec.describe and dec.importance == 2 and dec.mode == "duck"
