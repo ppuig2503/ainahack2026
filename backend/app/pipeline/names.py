@@ -57,10 +57,10 @@ def extract_names(texts: list[str]) -> list[NameMention]:
         "Línies de diàleg numerades:\n" + numbered + "\n\n"
         "Retorna NOMÉS una llista JSON d'objectes {\"line\": número, \"name\": nom propi, \"kind\": ...} "
         "amb els noms propis de PERSONES presents a la conversa. kind = \"addressed\" si el nom és "
-        "un vocatiu (algú s'adreça a aquesta persona, p. ex. «Bruno, això també va per tu»), "
-        "\"self\" si qui parla es presenta (p. ex. «Sóc la Berta»), o \"other\" si només se'n parla. "
+        "un vocatiu (algú s'adreça a aquesta persona, p. ex. «Marc, això també va per tu»), "
+        "\"self\" si qui parla es presenta (p. ex. «Sóc la Núria»), o \"other\" si només se'n parla. "
         "Ignora llocs, marques, personatges històrics o famosos que clarament no són presents "
-        "(p. ex. «Sòcrates»). Si no n'hi ha cap, retorna []."
+        "(p. ex. «Napoleó»). Si no n'hi ha cap, retorna []."
     )
     raw = aina.chat([{"role": "user", "content": prompt}], temperature=0.0,
                     max_tokens=NAME_EXTRACT_MAX_TOKENS)

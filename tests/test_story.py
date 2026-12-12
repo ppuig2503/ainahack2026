@@ -1,0 +1,238 @@
+"""Pasada de historia: JSON, bloques, prioridad de momentos clave, pausa forzada, apertura, prompts y puntuador."""
+
+import ast
+import asyncio
+import importlib.util
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from backend.app import config
+from backend.app.pipeline import orchestrator as orch
+from backend.app.pipeline import story as st
+from backend.app.pipeline.events import Event
+from backend.app.pipeline.gaps import Gap
+from backend.app.pipeline.ingest import IngestResult, Shot
+from backend.app.pipeline.opening import with_setting
+from backend.app.pipeline.scheduler_ad import Slot, schedule
+from backend.app.pipeline.vision import VisionResult
+from tests.test_events import ING, WINDOW, gap, make_steps, run
+
+ROOT = Path(__file__).resolve().parents[1]
+BLOCK = (0.0, 60.0)
+
+
+def raw(**over):
+    data = {"summary": "Dos persones sopen.", "setting": {"place": "dining room", "time": "evening",
+            "people": ["man in suit", " "], "at_start": "a set table"},
+            "key_moments": [{"t": 40, "description": "He lights candles", "why_it_matters": "x"},
+                            {"t": 10, "description": "Both come out dressed up", "why_it_matters": "y"},
+                            {"t": 99, "description": "outside", "why_it_matters": ""},
+                            {"t": 5, "description": " ", "why_it_matters": ""}]}
+    return json.dumps({**data, **over})
+
+
+# --- JSON y bloques -----------------------------------------------------------------------
+
+def test_parse_story_validates_sorts_and_roundtrips():
+    b = st.parse_story(raw(), (60.0, 120.0))
+    assert b.summary == "Dos persones sopen." and b.setting.people == ("man in suit",)
+    assert [(m.t, m.description) for m in b.moments] == [(70.0, "Both come out dressed up"), (100.0, "He lights candles")]
+    assert st.StoryBlock.from_dict(b.to_dict()) == b
+
+
+@pytest.mark.parametrize("bad", ["no json", "[]", json.dumps({"summary": " "})])
+def test_parse_story_rejects_bad_json(bad):
+    with pytest.raises(ValueError):
+        st.parse_story(bad, BLOCK)
+
+
+def test_parse_story_limits_key_moments():
+    many = [{"t": i, "description": f"m{i}", "why_it_matters": ""} for i in range(10)]
+    assert len(st.parse_story(raw(key_moments=many), BLOCK).moments) == config.STORY_KEY_MOMENTS_MAX
+
+
+def test_split_blocks():
+    assert st.split_blocks(150) == [(0.0, 150.0)] and st.split_blocks(180) == [(0.0, 180.0)]
+    assert st.split_blocks(240) == [(0.0, 120.0), (120.0, 240.0)]
+    assert len(st.split_blocks(600)) == 5
+    assert st.blocks_needed(600, (130.0, 160.0)) == st.split_blocks(600)[:2]  # incluye los anteriores
+
+
+def test_prompt_has_question_dialogue_and_previous_summary():
+    p = st.build_story_prompt((0.0, 60.0), "[0:03] hola", "Abans: res.")
+    assert "SEE (not hear)" in p and "[0:03] hola" in p and "Abans: res." in p and "RESULT" in p
+
+
+def test_get_story_caches_and_chains_previous_summary(tmp_path):
+    calls = []
+
+    def story(video, block, dialogue, prev, out_dir):
+        calls.append((block, prev))
+        return st.StoryBlock(block[0], block[1], f"resum {block[0]:.0f}", moments=(st.KeyMoment(block[0] + 5, "m"),))
+
+    steps = orch.Steps(None, None, None, None, story=story)
+    ing = IngestResult("v", Path("v.mp4"), Path("a.wav"), 240.0, [Shot(0, 240)])
+
+    async def go():
+        sem = asyncio.Semaphore(2)
+        return await st.get_story(ing, steps, None, (130.0, 160.0), tmp_path, sem), \
+            await st.get_story(ing, steps, None, (130.0, 160.0), tmp_path, sem)
+
+    first, second = asyncio.run(go())
+    assert calls == [((0.0, 120.0), ""), ((120.0, 240.0), "resum 0")] and first == second  # 2.ª vez: de la caché
+    assert [e.t for e in first.key_events((120.0, 240.0))] == [125.0]
+
+
+def test_failed_story_returns_none(tmp_path):
+    def boom(*a):
+        raise RuntimeError("x")
+    ing = IngestResult("v", Path("v.mp4"), Path("a.wav"), 60.0, [Shot(0, 60)])
+    steps = orch.Steps(None, None, None, None, story=boom)
+    assert asyncio.run(st.get_story(ing, steps, None, BLOCK, tmp_path, asyncio.Semaphore(1))) is None
+
+
+# --- planificador -------------------------------------------------------------------------
+
+def key(t, desc="k"):
+    return Event(t, desc, importance=3, key=True)
+
+
+def test_key_moment_beats_window_events_and_is_not_combined_with_them():
+    plan = schedule([Event(2, "window", importance=3), key(1, "key")], [Slot(4, 12)])
+    assert [e.description for e in plan.assignments[0].events] == ["key"]
+
+
+def test_key_moment_survives_scene_cut_and_goes_alone():
+    evs = [key(1, "a"), Event(5, "new scene", importance=2, scene_start=True), key(3, "b")]
+    plan = schedule(evs, [Slot(6, 14), Slot(16, 24)])
+    assert [[e.description for e in a.events] for a in plan.assignments] == [["b"], ["a"]]  # el más reciente primero
+
+
+def test_dedupe_against_key_uses_time_window():
+    window = [Event(10.0, "dup"), Event(13.5, "far"), Event(7.0, "edge")]
+    assert [e.description for e in st.dedupe_against_key(window, [key(10.0)])] == ["far"]
+
+
+def test_key_pause_allowed_inside_normal_interval_but_not_within_20s():
+    speech = [(5.0, 15.0)]
+    evs = [key(12.0)]
+    assert len(schedule(evs, [], speech, last_pause_end=-20.0).assignments) == 1  # 35 s < 45 s: clave sí
+    assert schedule(evs, [], speech, last_pause_end=5.0).assignments == []  # 10 s < 20 s
+    normal = [Event(12.0, "n", importance=3)]
+    assert schedule(normal, [], speech, last_pause_end=-20.0).assignments == []
+
+
+def test_key_pause_goes_first_and_blocks_close_normal_pause():
+    speech = [(5.0, 15.0), (25.0, 30.0)]
+    plan = schedule([Event(12.0, "n", importance=3), key(22.0, "k")], [], speech)
+    assert [(a.slot.start, a.events[0].description) for a in plan.assignments] == [(30.0, "k")]
+
+
+def test_key_pause_in_process_gaps_within_min_interval(tmp_path):
+    class Fake:
+        def key_events(self, span):
+            return [key(12.0, "Both come out dressed up.")]
+        setting = None
+    steps = make_steps({}, seconds=3.0)
+    res, _ = run(steps, [], tmp=tmp_path, span=WINDOW, speech=[(5.0, 15.0)], last_pause_end=-30.0, story=Fake())
+    assert [(g.start, d.mode) for g, _, _, d in res] == [(15.0, "pause")]
+
+
+def test_key_moment_takes_slot_before_window_event(tmp_path):
+    class Fake:
+        def key_events(self, span):
+            return [key(3.0, "Both come out dressed up.")]
+        setting = None
+    spoken = []
+    steps = make_steps({0.0: [Event(6.0, "A dog runs.", importance=3), Event(4.0, "Near key.", importance=3)]}, spoken)
+    run(steps, [gap(8, 14)], tmp=tmp_path, span=WINDOW, story=Fake())
+    assert spoken[0][0] == "Both come out dressed up."  # "Near key." (a 1 s) se descartó por duplicado
+
+
+# --- apertura -----------------------------------------------------------------------------
+
+def test_opening_uses_story_setting():
+    story = st.Story((st.StoryBlock(0.0, 60.0, "s", st.Setting("dining room", "evening", ("two men",), "a set table")),))
+    vis = with_setting(VisionResult(description="A table."), story)
+    assert "dining room, evening" in vis.description and "two men" in vis.description and "a set table" in vis.description
+    assert vis.place == "dining room" and vis.people == ["two men"] and vis.description.endswith("A table.")
+    plain = VisionResult(description="A table.")
+    assert with_setting(plain, None) is plain
+    later = st.Story((st.StoryBlock(60.0, 120.0, "s", st.Setting("x")),))
+    assert with_setting(plain, later) is plain  # el bloque no empieza en 0
+
+
+def test_opening_in_process_gaps_receives_setting(tmp_path):
+    seen = []
+    story = st.Story((st.StoryBlock(0.0, 60.0, "s", st.Setting("harbour", "dawn", ("two sailors",), "")),))
+    steps = make_steps({})
+    inner = steps.write
+    steps.write = lambda vis, dec, budget: (seen.append(vis.description) or inner(vis, dec, budget))
+    run(steps, [Gap(0.0, 3.0, Shot(0.0, 100.0), None, 0, opening=True)], tmp=tmp_path, span=WINDOW, story=story)
+    assert "harbour, dawn" in seen[0] and "two sailors" in seen[0]
+
+
+# --- prompts sin ejemplos de los vídeos de prueba ------------------------------------------
+
+FORBIDDEN = re.compile(r"christmas|nadal|\btree\b|candle|espelm|tracksuit|xandall|classroom|\baula\b|socrates|"
+                       r"s[oò]crates|pissarra|porcelain|porcellana|chalkboard|institut|arbre|bruno|berta|menjador",
+                       re.IGNORECASE)
+
+
+def _strings(path: Path):
+    tree = ast.parse(path.read_text())
+    docs = {id(n.body[0].value) for n in ast.walk(tree)
+            if isinstance(n, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            and n.body and isinstance(n.body[0], ast.Expr) and isinstance(getattr(n.body[0], "value", None), ast.Constant)}
+    return [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)
+            and id(n) not in docs]
+
+
+@pytest.mark.parametrize("path", sorted((ROOT / "backend/app/pipeline").glob("*.py")), ids=lambda p: p.name)
+def test_prompt_templates_have_no_test_video_words(path):
+    if path.name == "stubs.py":
+        return
+    bad = [s[:60] for s in _strings(path) if FORBIDDEN.search(s)]
+    assert bad == []
+
+
+def test_pipeline_never_reads_gold():
+    for path in (ROOT / "backend/app").rglob("*.py"):
+        assert [x for x in _strings(path) if "gold" in x.lower()] == [], path  # ni rutas ni nombres de ficheros
+
+
+# --- puntuador ----------------------------------------------------------------------------
+
+def load_score():
+    spec = importlib.util.spec_from_file_location("score", ROOT / "scripts/score.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_scorer_parses_verdicts_and_opening_only():
+    sc = load_score()
+    assert [sc.parse_verdict(x) for x in ["SÍ", " Sí.", "si, clar", "yes", "NO", "No.", "", "Potser"]] == \
+        [True, True, True, True, False, False, False, False]
+    manifest = {"segments": [{"start": 0.0, "text": {"ca": "Un dinar."}}, {"start": 20.0, "text": {"ca": "Surten."}}]}
+    gold = json.loads((ROOT / "docs/gold/plats_bruts.json").read_text())
+    assert len(gold["items"]) == 3
+    asked = []
+
+    def ask(messages):
+        asked.append(messages[-1]["content"])
+        return "SÍ" if "Surten" in messages[-1]["content"] else "NO"
+
+    verdicts = sc.score(manifest, gold, ask)
+    assert verdicts == [("obertura", False), ("canvi_de_roba", True), ("espelmes", True)]
+    assert "Surten" not in asked[0] and "Un dinar" in asked[0]  # la apertura solo ve el segmento de t=0
+
+
+def test_cast_label_is_not_duplicated_when_alia_writes_it_partially():
+    from backend.app.pipeline.write import apply_cast_labels
+    label = ["l'home calb amb camisa grisa"]
+    assert apply_cast_labels("L'home calb surt.", label) == "L'home calb amb camisa grisa surt."
+    assert apply_cast_labels("Un home calb amb camisa grisa surt.", label) == "L'home calb amb camisa grisa surt."

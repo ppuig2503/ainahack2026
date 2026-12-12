@@ -43,7 +43,7 @@ SYSTEM_PROMPT = (
     "Escrius audiodescripcions per a persones cegues. Normes: una sola frase "
     "en català, en present i en tercera persona; descriu només el que es veu, "
     "sense interpretar emocions ni intencions i sense anticipar el que passarà; "
-    "no identifiquis ningú pel rostre (fes servir descripcions neutres, com "
+    "descriu el RESULTAT d'una acció (com va vestit algú, què hi ha ara) i no el seu inici; si la imatge contradiu o completa el diàleg, la imatge és el que importa; no identifiquis ningú pel rostre (fes servir descripcions neutres, com "
     "«un home» o «una dona»). Fes servir NOMÉS fets presents a la descripció: no "
     "afegeixis objectes, causes, conseqüències ni detalls que no hi siguin; en "
     "cas de dubte, ometeix-ho. Respon només amb la frase, sense cometes ni "
@@ -55,8 +55,8 @@ CAST_RULE = (
     "Personatges ja presentats (etiquetes en català): {cast}. Si una persona de la descripció és "
     "una d'aquestes, usa EXACTAMENT la seva etiqueta; no diguis «un home» ni «una dona» si hi ha "
     "etiqueta. Si és una persona nova, fes servir una etiqueta curta pel seu aspecte "
-    "(p. ex. «l'home de la camisa grisa»). Exemple: amb l'etiqueta «l'home de la camisa grisa», "
-    "escriu l'etiqueta sempre sencera (mai «l'home» tot sol): «L'home de la camisa grisa obre la porta.», no «Un home obre la porta.»."
+    "(p. ex. «la dona de l'abric vermell»). Exemple: amb l'etiqueta «la dona de l'abric vermell», "
+    "escriu l'etiqueta sempre sencera (mai «l'home» tot sol): «La dona de l'abric vermell obre la porta.», no «Una dona obre la porta.»."
 )
 
 # (nombres del género, indefinido «un home», definido pelado «l'home»)
@@ -77,9 +77,22 @@ def _at_sentence_start(text: str, pos: int) -> bool:
     return not before or before[-1] in ".!?…"
 
 
-def _sub_generic(text: str, generic: re.Pattern, label: str) -> str:
-    """Sustituye la frase genérica por la etiqueta (con mayúscula al empezar frase)."""
-    return generic.sub(lambda m: _capitalize_first(label) if _at_sentence_start(text, m.start()) else label, text)
+def _tail_pattern(label: str) -> str:
+    """Regex opcional con el resto de la etiqueta, para no duplicarlo si ALIA ya lo escribió a medias."""
+    pattern = ""
+    for word in reversed(label.split()[1:]):
+        pattern = rf"(?:\s+{re.escape(word)}{pattern})?"
+    return pattern
+
+
+def _sub_generic(text: str, generic: re.Pattern, label: str, protect=lambda x: x) -> str:
+    """Sustituye la frase genérica por la etiqueta (con mayúscula al empezar frase).
+
+    `protect` esconde la etiqueta ya puesta para que las pasadas siguientes no la vuelvan a sustituir.
+    """
+    generic = re.compile(generic.pattern + _tail_pattern(label), generic.flags)
+    return generic.sub(lambda m: protect(_capitalize_first(label) if _at_sentence_start(text, m.start()) else label),
+                       text)
 
 
 def _bare_to_indefinite(text: str, bare: re.Pattern, article: str) -> str:
@@ -96,6 +109,16 @@ def _bare_to_indefinite(text: str, bare: re.Pattern, article: str) -> str:
     return bare.sub(repl, text)
 
 
+def _complete_partial_label(text: str, label: str, hide) -> str:
+    """Completa una etiqueta escrita a medias («l'home calb» por «l'home calb amb camisa grisa»)."""
+    words = label.split()
+    for k in range(len(words) - 1, 1, -1):
+        prefix = r"\s+".join(re.escape(w) for w in words[:k])
+        text = re.sub(rf"(?<!\w){prefix}(?!\w)", lambda m: hide(label if m.group(0)[:1].islower()
+                                                              else _capitalize_first(label)), text, flags=re.I)
+    return text
+
+
 def apply_cast_labels(text: str, cast: list[str]) -> str:
     """Pone la etiqueta del reparto donde ALIA escribe «un home»/«l'home» sin modificador.
 
@@ -105,17 +128,19 @@ def apply_cast_labels(text: str, cast: list[str]) -> str:
     """
     kept: list[str] = []
 
-    def protect(m: re.Match) -> str:
-        kept.append(m.group(0))
+    def hide(value: str) -> str:
+        kept.append(value)
         return f"\x00{len(kept) - 1}\x00"
     for label in cast:
-        text = re.sub(re.escape(label), protect, text, flags=re.I)
+        text = re.sub(re.escape(label), lambda m: hide(m.group(0)), text, flags=re.I)
+    for label in cast:
+        text = _complete_partial_label(text, label, hide)
     for nouns, indefinite, bare, article in GENERIC_PEOPLE:
         labels = [c for c in cast if re.search(rf"\b(?:{nouns})\b", c, re.I)]
         if len(labels) == 1:
-            text = _sub_generic(text, indefinite, labels[0])
+            text = _sub_generic(text, indefinite, labels[0], hide)
         if len(labels) == 1 and len(bare.findall(text)) == 1:
-            text = _sub_generic(text, bare, labels[0])
+            text = _sub_generic(text, bare, labels[0], hide)
         else:
             text = _bare_to_indefinite(text, bare, article)
     return re.sub("\x00(\\d+)\x00", lambda m: kept[int(m.group(1))], text)
@@ -164,7 +189,7 @@ def _scene_line(vision: VisionResult, decision: Decision) -> str:
     if not (decision.new_scene and vision.place):
         return ""
     return (f"L'escena canvia: comença la frase pel lloc nou (en anglès: {vision.place}), "
-            "p. ex. «Al menjador, ...», dins del màxim de paraules.\n")
+            "p. ex. «Al carrer, ...», dins del màxim de paraules.\n")
 
 
 def build_prompt(vision: VisionResult, decision: Decision,
@@ -235,7 +260,7 @@ def _opening_prompt(vision: VisionResult, decision: Decision, budget_words: int,
         f"Descripció de l'escena (en anglès): {vision.description}\n"
         f"{_people_lines(vision)}"
         "Situa l'espectador. La PRIMERA frase és només el lloc on som (i l'hora del dia si es veu), "
-        "p. ex. \"Una aula d'institut.\"; després, en una segona frase obligatòria, qui hi ha i què fa. "
+        "p. ex. \"Una plaça de mercat.\"; després, en una segona frase obligatòria, qui hi ha i els elements visibles que importen per a la història (sense avançar què passarà). "
         f"Escriu l'audiodescripció en català amb unes {target} paraules; "
         f"el màxim absolut és {budget_words} paraules. Usa només fets de la descripció."
     )
@@ -262,14 +287,14 @@ def _opening_ok(scene: str) -> bool:
 
 
 def _translate_place(place: str) -> str:
-    """Lugar de la visión (inglés) como frase corta en catalán: «Una aula d'institut.»; vacío si no hay."""
+    """Lugar de la visión (inglés) como frase corta en catalán: «Una plaça de mercat.»; vacío si no hay."""
     if not place.strip():
         return ""
     raw = aina.chat(
         [{"role": "system", "content": SYSTEM_PROMPT},
          {"role": "user", "content": (
              f"Tradueix al català aquest lloc com una frase nominal curta acabada en punt, "
-             f"p. ex. «Una aula d'institut.»: {place}")}],
+             f"p. ex. «Una plaça de mercat.»: {place}")}],
         temperature=0.0, max_tokens=WRITE_MAX_TOKENS)
     return clean(raw)
 

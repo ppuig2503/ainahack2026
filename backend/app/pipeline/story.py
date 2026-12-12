@@ -1,0 +1,278 @@
+"""Pasada de historia: qué debe VER (no oír) una persona ciega para entender el vídeo.
+
+Una llamada a Gemini con el vídeo entero (si dura <= STORY_MAX_SECONDS) o, si es más largo, una por
+bloque de ~STORY_BLOCK_SECONDS pasando el resumen del bloque anterior. El clip va a 360p y sin audio,
+más la transcripción con tiempos de todo el habla del tramo. Respuesta en JSON estricto:
+{summary, setting: {place, time, people, at_start}, key_moments: [{t, description, why_it_matters}]}.
+
+Cada bloque se guarda en <vídeo>/story/<inicio>_<fin>.json y se comparte entre trozos del streaming
+(`get_story` es perezosa y atómica por vídeo). Los momentos clave pasan al planificador como eventos
+de importancia máxima con `key=True`; `setting` alimenta la apertura. Nada de esto lee ficheros de
+docs/gold: las respuestas de referencia solo sirven para puntuar (scripts/score.py).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import math
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+from ..config import (KEY_DEDUPE_SECONDS, KEY_OPENING_SECONDS, STORY_BLOCK_SECONDS, STORY_KEY_IMPORTANCE,
+                      STORY_KEY_MOMENTS_MAX, STORY_MAX_SECONDS, STORY_VIDEO_MAX_MB)
+from .dialogue import DialogueLine, dialogue_regions, regions_in_windows, transcribe_cached
+from .events import Event, format_dialogue
+from .lookback import format_time
+from .vision import AD_PRINCIPLES
+
+log = logging.getLogger("descriu.pipeline")
+
+STORY_VERSION = 2
+MARGIN = 1.0  # s; tolerancia al validar que `t` cae dentro del bloque
+Block = tuple[float, float]
+
+STORY_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "summary": {"type": "string"},
+        "setting": {"type": "object", "properties": {
+            "place": {"type": "string"},
+            "time": {"type": "string"},
+            "people": {"type": "array", "items": {"type": "string"}},
+            "at_start": {"type": "string"},
+        }, "required": ["place", "time", "people", "at_start"]},
+        "key_moments": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"t": {"type": "number"}, "description": {"type": "string"},
+                           "why_it_matters": {"type": "string"}},
+            "required": ["t", "description", "why_it_matters"],
+        }},
+    },
+    "required": ["summary", "setting", "key_moments"],
+}
+
+
+@dataclass(frozen=True)
+class KeyMoment:
+    t: float
+    description: str
+    why_it_matters: str = ""
+
+
+@dataclass(frozen=True)
+class Setting:
+    place: str = ""
+    time: str = ""
+    people: tuple[str, ...] = ()
+    at_start: str = ""  # lo visible al empezar que importa para la historia (sin avanzar nada)
+
+
+@dataclass(frozen=True)
+class StoryBlock:
+    start: float
+    end: float
+    summary: str
+    setting: Setting = field(default_factory=Setting)
+    moments: tuple[KeyMoment, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"start": self.start, "end": self.end, "summary": self.summary, "setting": asdict(self.setting),
+                "moments": [asdict(m) for m in self.moments]}
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> "StoryBlock":
+        s = d.get("setting") or {}
+        setting = Setting(s.get("place", ""), s.get("time", ""), tuple(s.get("people", ())), s.get("at_start", ""))
+        moments = tuple(KeyMoment(float(m["t"]), m["description"], m.get("why_it_matters", ""))
+                        for m in d.get("moments", ()))
+        return cls(float(d["start"]), float(d["end"]), d["summary"], setting, moments)
+
+
+@dataclass(frozen=True)
+class Story:
+    """Bloques de historia ya calculados (en orden) que cubren, como mínimo, el tramo pedido."""
+
+    blocks: tuple[StoryBlock, ...]
+
+    @property
+    def summary(self) -> str:
+        return " ".join(b.summary for b in self.blocks if b.summary)
+
+    @property
+    def setting(self) -> Setting | None:
+        """Ambientación del principio del vídeo (solo si el primer bloque empieza en 0)."""
+        return self.blocks[0].setting if self.blocks and self.blocks[0].start <= 0 else None
+
+    def key_events(self, span: Block) -> list[Event]:
+        """Momentos clave de `span` como eventos de importancia máxima; los de la apertura se omiten."""
+        return [Event(m.t, m.description, importance=STORY_KEY_IMPORTANCE, key=True)
+                for b in self.blocks for m in b.moments
+                if span[0] <= m.t < span[1] and m.t >= KEY_OPENING_SECONDS]
+
+
+def dedupe_against_key(events: list[Event], key: list[Event], seconds: float = KEY_DEDUPE_SECONDS) -> list[Event]:
+    """Quita los eventos de ventana a menos de `seconds` de un momento clave (no se dice dos veces)."""
+    return [e for e in events if all(abs(e.t - k.t) > seconds for k in key)]
+
+
+def split_blocks(duration: float) -> list[Block]:
+    """Un solo bloque si cabe en STORY_MAX_SECONDS; si no, bloques iguales de ~STORY_BLOCK_SECONDS."""
+    if duration <= STORY_MAX_SECONDS:
+        return [(0.0, round(duration, 3))]
+    n = max(1, math.ceil(duration / STORY_BLOCK_SECONDS - 0.25))
+    step = duration / n
+    return [(round(k * step, 3), round((k + 1) * step, 3)) for k in range(n)]
+
+
+def blocks_needed(duration: float, span: Block) -> list[Block]:
+    """Bloques que hay que tener para cubrir `span` (los anteriores van incluidos: pasan su resumen)."""
+    blocks = split_blocks(duration)
+    last = max((i for i, b in enumerate(blocks) if b[0] < span[1] - 1e-6), default=0)
+    return blocks[:last + 1]
+
+
+def build_story_prompt(block: Block, dialogue: str = "", prev_summary: str = "") -> str:
+    """Prompt en inglés: la pregunta del ciego, principios generales y JSON estricto."""
+    lines = [
+        "You are an audio-description consultant for blind and low-vision viewers.",
+        AD_PRINCIPLES,
+        f"The video is a silent {block[1] - block[0]:.0f}-second clip (no audio) of the original video from"
+        f" {format_time(block[0])} to {format_time(block[1])}.",
+        "Question: what must a blind viewer SEE (not hear) to understand this story?",
+    ]
+    if prev_summary.strip():
+        lines.append("Summary of the part of the video before this clip: " + prev_summary.strip())
+    if dialogue.strip():
+        lines.append("Everything said in the clip (it has no sound), with absolute times m:ss:\n" + dialogue.strip())
+    lines.append(
+        "Answer as JSON with: \"summary\" = two sentences with the story of this clip; \"setting\" ="
+        " {\"place\" = where it takes place, \"time\" = time of day or period if visible else empty,"
+        " \"people\" = short appearance labels (clothes, hair, age) of the people present, \"at_start\" ="
+        " the visible elements at the very start that matter to follow the story (objects, decoration,"
+        " atmosphere), WITHOUT revealing anything that happens later}; \"key_moments\" = between 3 and"
+        f" {STORY_KEY_MOMENTS_MAX} items in time order, each {{\"t\" = seconds FROM THE START OF THE CLIP"
+        " when the moment is visible, \"description\" = one factual sentence in English, present tense,"
+        " describing the RESULT that can be seen, \"why_it_matters\" = why a blind viewer needs it}. If an action"
+        " and its result both matter, give ONE moment, placed at the result, not one for the start."
+        " Choose the visual moments that carry the story, especially where the picture completes or"
+        " contradicts the dialogue, and leave out what the dialogue already makes clear. Never identify anyone.")
+    return "\n".join(lines)
+
+
+def _text(value: Any) -> str:
+    return " ".join(str(value or "").split())
+
+
+def _clean_moment(raw: Any, duration: float, offset: float) -> KeyMoment | None:
+    if not isinstance(raw, dict):
+        return None
+    try:
+        t, description = float(raw["t"]), _text(raw["description"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not description or not (-MARGIN <= t <= duration + MARGIN):
+        return None
+    return KeyMoment(round(min(max(t, 0.0), duration) + offset, 3), description, _text(raw.get("why_it_matters")))
+
+
+def parse_story(raw: str, block: Block) -> StoryBlock:
+    """JSON de Gemini -> bloque de historia (tiempos relativos al clip pasan a absolutos); ValueError si no vale."""
+    try:
+        data = json.loads(raw)
+    except ValueError as exc:
+        raise ValueError(f"Respuesta de historia no válida: {raw[:300]!r}") from exc
+    if not isinstance(data, dict) or not _text(data.get("summary")):
+        raise ValueError(f"Respuesta de historia sin resumen: {raw[:300]!r}")
+    s = data.get("setting") if isinstance(data.get("setting"), dict) else {}
+    setting = Setting(_text(s.get("place")), _text(s.get("time")),
+                      tuple(_text(p) for p in (s.get("people") or []) if _text(p)), _text(s.get("at_start")))
+    items = data.get("key_moments") if isinstance(data.get("key_moments"), list) else []
+    moments = [m for m in (_clean_moment(i, block[1] - block[0], block[0]) for i in items) if m is not None]
+    return StoryBlock(block[0], block[1], _text(data["summary"]), setting,
+                      tuple(sorted(moments, key=lambda m: m.t)[:STORY_KEY_MOMENTS_MAX]))
+
+
+def describe_story(video: Path, block: Block, dialogue: str, prev_summary: str, work_dir: Path) -> StoryBlock:
+    """Paso real: clip 360p sin audio del bloque + transcripción a Gemini."""
+    from ..clients.gemini import describe_video
+    from .events_video import window_clip
+
+    clip = window_clip(Path(video), block, work_dir / "clips", max_mb=STORY_VIDEO_MAX_MB)
+    raw = describe_video(clip.read_bytes(), build_story_prompt(block, dialogue, prev_summary),
+                         response_schema=STORY_SCHEMA)
+    return parse_story(raw, block)
+
+
+# --- caché y carga perezosa ----------------------------------------------------------------
+
+def _path(out_dir: Path, block: Block) -> Path:
+    return out_dir / "story" / f"{block[0]:.2f}_{block[1]:.2f}.json"
+
+
+def load_block(out_dir: Path, block: Block) -> StoryBlock | None:
+    try:
+        data = json.loads(_path(out_dir, block).read_text())
+        return StoryBlock.from_dict(data["block"]) if data.get("version") == STORY_VERSION else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def save_block(out_dir: Path, block: StoryBlock) -> None:
+    path = _path(out_dir, (block.start, block.end))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps({"version": STORY_VERSION, "block": block.to_dict()}, ensure_ascii=False, indent=2))
+    tmp.replace(path)
+
+
+async def _block_dialogue(ing: Any, steps: Any, speech: list[Block] | None, block: Block, out_dir: Path,
+                          sem: asyncio.Semaphore) -> str:
+    """Transcripción con tiempos de todo el habla del bloque (Whisper por tramo, con caché)."""
+    if not speech or steps.transcribe_region is None:
+        return ""
+    todo = regions_in_windows(dialogue_regions(speech), [block])
+
+    async def one(region: Block) -> DialogueLine | None:
+        async with sem:
+            return await asyncio.to_thread(transcribe_cached, steps.transcribe_region, ing.audio_path, out_dir, region)
+
+    lines = [ln for ln in await asyncio.gather(*(one(r) for r in todo)) if ln]
+    return format_dialogue(lines, *block)
+
+
+_locks: dict[tuple[int, str], asyncio.Lock] = {}
+
+
+def _lock(video_id: str) -> asyncio.Lock:
+    # Un candado por vídeo y por bucle de eventos (los tests crean varios bucles).
+    return _locks.setdefault((id(asyncio.get_running_loop()), video_id), asyncio.Lock())
+
+
+async def get_story(ing: Any, steps: Any, speech: list[Block] | None, span: Block, out_dir: Path,
+                    sem: asyncio.Semaphore) -> Story | None:
+    """Historia que cubre `span`: de la caché o calculada (una sola vez por bloque y vídeo).
+
+    Un fallo se registra y devuelve None: el motor sigue sin historia, como antes.
+    """
+    from .orchestrator import _call
+
+    async with _lock(ing.video_id):
+        done: list[StoryBlock] = []
+        for block in blocks_needed(ing.duration, span):
+            cached = load_block(out_dir, block)
+            if cached is None:
+                try:
+                    dialogue = await _block_dialogue(ing, steps, speech, block, out_dir, sem)
+                    prev = done[-1].summary if done else ""
+                    async with sem:
+                        cached = await _call("story", steps.story, ing.video_path, block, dialogue, prev, out_dir)
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("story falló en el bloque %.1f-%.1f s: %s; se sigue sin historia", *block, exc)
+                    return None
+                save_block(out_dir, cached)
+                log.info("story %.1f-%.1f s: %s | %d momentos clave", *block, cached.summary, len(cached.moments))
+            done.append(cached)
+        return Story(tuple(done))

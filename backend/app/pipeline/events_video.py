@@ -65,8 +65,9 @@ def _run_ffmpeg(cmd: list[str], what: str) -> None:
         raise RuntimeError(f"ffmpeg falló en {what}: {proc.stderr.strip()[:300]}")
 
 
-def window_clip(video: Path, window: tuple[float, float], out_dir: Path) -> Path:
-    """Clip de la ventana (en caché). ClipTooLarge si supera el límite de tamaño."""
+def window_clip(video: Path, window: tuple[float, float], out_dir: Path,
+                max_mb: float = EVENTS_VIDEO_MAX_MB) -> Path:
+    """Clip de la ventana (en caché). ClipTooLarge si supera `max_mb` (por defecto EVENTS_VIDEO_MAX_MB)."""
     out_dir.mkdir(parents=True, exist_ok=True)
     clip = out_dir / f"{video.stem}_clip_{window[0]:08.3f}_{window[1]:08.3f}.mp4"
     if not clip.exists():
@@ -74,8 +75,8 @@ def window_clip(video: Path, window: tuple[float, float], out_dir: Path) -> Path
         _run_ffmpeg(clip_command(video, window, tmp), f"cortar {window[0]:.1f}-{window[1]:.1f}s")
         tmp.replace(clip)
     size_mb = clip.stat().st_size / 1e6
-    if size_mb > EVENTS_VIDEO_MAX_MB:
-        raise ClipTooLarge(f"clip de {size_mb:.1f} MB (> {EVENTS_VIDEO_MAX_MB} MB)")
+    if size_mb > max_mb:
+        raise ClipTooLarge(f"clip de {size_mb:.1f} MB (> {max_mb} MB)")
     return clip
 
 
@@ -94,9 +95,10 @@ def build_video_prompt(window: tuple[float, float], dialogue: str = "") -> str:
         " for where it takes place; \"people\" = short appearance labels (clothes, hair, age) of the"
         " people who matter, empty list if none; \"visible_expressions\" = only expressions or gestures"
         " clearly VISIBLE in the picture (smiles, cries, frowns, shrugs, points, waves), never inferred"
-        " emotions or intentions, empty list if none. Prefer what changes (actions, motion, effects,"
-        " someone entering or leaving, objects handled, a change of place) over what merely remains on"
-        " screen. Never identify anyone. Ignore channel logos, watermarks and bugs (such as \"3cat\","
+        " emotions or intentions, empty list if none. Prefer what changes (actions, motion, effects, objects"
+        " handled, a change of place) over what merely remains on screen, and report the RESULT of an"
+        " action (how people look after a change, what is now in place, where they now are) rather than"
+        " its start. Never identify anyone. Ignore channel logos, watermarks and bugs (such as \"3cat\","
         " \"Super3\", \"TV3\") as on-screen text."
     )
     if dialogue.strip():

@@ -89,7 +89,7 @@ def merge_cast(cast: list[str], new_people: list[str]) -> list[str]:
         f"Persones noves descrites (anglès): {json.dumps(new_people, ensure_ascii=False)}\n"
         "Retorna NOMÉS una llista JSON amb les etiquetes finals en català. Si una persona nova és "
         "la mateixa que una etiqueta existent, conserva l'etiqueta existent tal qual; si no, afegeix "
-        "una etiqueta curta i definida, p. ex. \"l'home de la camisa grisa\". "
+        "una etiqueta curta i definida, p. ex. \"la dona de l'abric vermell\". "
         "No identifiquis ningú pel rostre ni afegeixis detalls que no hi siguin."
     )
     raw = aina.chat([{"role": "user", "content": prompt}], temperature=0.0, max_tokens=CAST_MAX_TOKENS)

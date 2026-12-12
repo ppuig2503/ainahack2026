@@ -1,0 +1,15 @@
+{
+  "video": "plats_bruts",
+  "note": "Resposta de referencia SOLO para puntuar (scripts/score.py); el pipeline nunca la lee.",
+  "items": [
+    {"id": "obertura",
+     "description": "Al principi se situa l'espectador: es un dinar de Nadal, amb la taula parada de manera elegant (vaixella de porcellana, estovalles amb gust) i dos homes.",
+     "only_opening": true},
+    {"id": "canvi_de_roba",
+     "description": "Despres de dir que es canviaran per posar-se comodes, els dos homes entren a habitacions separades i en surten vestits molt elegants (el contrast comic amb el que han dit).",
+     "only_opening": false},
+    {"id": "espelmes",
+     "description": "Un dels personatges posa o encen espelmes a la taula.",
+     "only_opening": false}
+  ]
+}

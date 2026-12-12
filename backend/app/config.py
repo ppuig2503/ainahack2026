@@ -58,7 +58,7 @@ DECIDE_PAUSE_MIN_CONFIDENCE: float = 0.6
 # apertura; si no, se inserta una apertura de OPENING_SPAN_SECONDS en t=0.
 OPENING_MERGE_SECONDS: float = 1.0
 OPENING_SPAN_SECONDS: float = 0.5
-OPENING_MAX_WORDS: int = 15
+OPENING_MAX_WORDS: int = 20
 OPENING_MIN_WORDS: int = 6  # la apertura dice lugar + personas: mínimo de palabras
 OPENING_DUPLICATE_OVERLAP: float = 0.7  # frases de la apertura que se consideran repetidas
 OPENING_MIN_SCENE_WORDS: int = 4  # menos que esto: solo se locuta el texto en pantalla
@@ -114,6 +114,18 @@ EVENT_LOW_SLOT_SECONDS: float = 4.0  # un evento de importancia 1 solo entra en 
 EVENT_COMBINE_MIN_WORDS: int = 16  # presupuesto de palabras mínimo para unir dos eventos en una frase
 EVENT_COMBINE_MIN_IMPORTANCE: int = 2
 EVENT_PENDING_MAX: int = 12  # eventos sin decir que pasan al trozo siguiente
+# Pasada de historia (pipeline/story.py): una llamada a Gemini con todo el vídeo (o por bloques si es largo)
+# que da resumen, ambientación y momentos clave. Los momentos clave tienen prioridad en el planificador.
+STORY_ENABLED: bool = _env("STORY_ENABLED", default="1").lower() in ("1", "true", "yes")
+STORY_MAX_SECONDS: float = 180.0  # hasta esta duración, una sola llamada con el vídeo entero
+STORY_BLOCK_SECONDS: float = 120.0  # más largo: bloques de ~esta duración, pasando el resumen del anterior
+STORY_VIDEO_MAX_MB: float = 15.0  # límite del clip (en línea) de un bloque de historia
+STORY_KEY_MOMENTS_MAX: int = 6
+STORY_KEY_IMPORTANCE: int = 3
+KEY_DEDUPE_SECONDS: float = 3.0  # un evento de ventana a esta distancia de un momento clave se descarta
+KEY_OPENING_SECONDS: float = 3.0  # un momento clave tan al principio ya lo cubre la apertura
+# Una pausa por momento clave solo exige este intervalo desde cualquier otra pausa (el normal es PAUSE_MIN_INTERVAL_SECONDS).
+PAUSE_KEY_INTERVAL_SECONDS: float = 20.0
 # Volumen del vídeo durante una descripción en modo "duck" (lo aplica el reproductor).
 DUCK_VOLUME: float = 0.25
 # Presupuesto de palabras en modo pausa (el vídeo está parado) y tokens máximos de T12.

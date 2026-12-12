@@ -56,6 +56,7 @@ class Event:
     people: tuple[str, ...] = ()
     scene_start: bool = False
     visible_expressions: tuple[str, ...] = ()  # expresiones/gestos claramente visibles (sin emociones inferidas)
+    key: bool = False  # momento clave de la pasada de historia: gana los huecos a los eventos de ventana
 
     def to_dict(self) -> dict[str, Any]:
         return {**asdict(self), "people": list(self.people),
@@ -65,7 +66,7 @@ class Event:
     def from_dict(cls, d: dict[str, Any]) -> "Event":
         return cls(float(d["t"]), d["description"], d.get("on_screen_text", ""), int(d.get("importance", 0)),
                    d.get("place", ""), tuple(d.get("people", ())), bool(d.get("scene_start", False)),
-                   tuple(d.get("visible_expressions", ())))
+                   tuple(d.get("visible_expressions", ())), bool(d.get("key", False)))
 
 
 def build_events_prompt(window: tuple[float, float], dialogue: str = "") -> str:
@@ -81,8 +82,8 @@ def build_events_prompt(window: tuple[float, float], dialogue: str = "") -> str:
         " \"importance\" 0-3 (0 = irrelevant detail, 1 = ambient, 2 = helps follow the video,"
         " 3 = essential to understand it); \"place\" = short English phrase for where it takes place;"
         " \"people\" = short appearance labels (clothes, hair, age) of the people who matter, empty list"
-        " if none. Prefer what changes (actions, someone entering or leaving, objects handled, a change"
-        " of place) over what merely remains on screen. Never identify anyone."
+        " if none. Prefer what changes, and report the RESULT of an action (how people look after a change,"
+        " what is now in place, where they now are) rather than its start. Never identify anyone."
     )
     if dialogue.strip():
         lines.append("Dialogue heard in this window, with times, for context only: do not describe people"

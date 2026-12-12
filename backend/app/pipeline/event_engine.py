@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config import EVENT_WINDOW_SECONDS, PAUSE_MAX_WORDS
-from .decide import PrevDescription
+from .decide import MAX_IMPORTANCE, Decision, PrevDescription
 from .dialogue import DialogueLine, lines_in_window
 from .events import Event, format_dialogue
 from .gaps import Gap
@@ -25,6 +25,7 @@ from .memory import VideoMemory, same_text
 from .orchestrator import (Steps, _call, _checked_write, _decide, _Draft, _track_memory, _with_names,
                            _write_speak)
 from .scheduler_ad import Assignment, Slot, schedule
+from .story import dedupe_against_key
 from .vision import VisionResult
 
 log = logging.getLogger("descriu.pipeline")
@@ -69,8 +70,8 @@ def pause_gap(ing: Any, at: float, events: tuple[Event, ...]) -> Gap:
 class EventEngine:
     """Estado de una llamada a `process_gaps` en modo eventos."""
 
-    def __init__(self, ing: Any, steps: Steps, gaps: list[Gap], span: Window) -> None:
-        self.ing, self.steps, self.span = ing, steps, span
+    def __init__(self, ing: Any, steps: Steps, gaps: list[Gap], span: Window, story: Any = None) -> None:
+        self.ing, self.steps, self.span, self.story = ing, steps, span, story
         self.windows = split_windows(span)
         self.opening = [g for g in gaps if g.opening]
         self.gaps = [g for g in gaps if not g.opening]
@@ -110,9 +111,13 @@ class EventEngine:
         return {g.start: g for g in self.gaps if not self._failed(g)}
 
     def new_events(self) -> list[Event]:
-        """Eventos de las ventanas con respuesta, sin los que cubre la apertura."""
+        """Eventos de las ventanas con respuesta (sin los que cubre la apertura ni los que repiten un
+        momento clave) más los momentos clave de la historia en este tramo."""
         opening_end = max((g.end for g in self.opening), default=float("-inf"))
-        return sorted((e for r in self.results if r for e in r if e.t > opening_end), key=lambda e: e.t)
+        window = [e for r in self.results if r for e in r if e.t > opening_end]
+        key = self.story.key_events(self.span) if self.story is not None else []
+        return sorted([*dedupe_against_key(window, key), *(e for e in key if e.t > opening_end)],
+                      key=lambda e: e.t)
 
     async def mark_scenes(self, memory: VideoMemory, pending: list[Event], new: list[Event]) -> list[Event]:
         """Marca `scene_start` en los eventos nuevos cuyo lugar difiere (CatDecide) del anterior."""
@@ -146,31 +151,40 @@ class EventEngine:
                      prev: PrevDescription | None, lines: list[DialogueLine], context: str,
                      dialogue_on: bool, sem: asyncio.Semaphore) -> tuple[list[_Draft], dict[float, dict]]:
         fallback = [False] * len(assignments)
-        items: list[tuple[Gap, VisionResult, Any, dict, bool]] = []
+        items: list[tuple[Gap, VisionResult, Any, dict, bool, bool]] = []
         for i, a in enumerate(assignments):
             gap = pause_gap(self.ing, a.slot.start, a.events) if a.slot.pause else slot_gaps[a.slot.start]
             vis = event_vision(a.events)
             text = lines_in_window(lines, *_dialogue_window(gap)) if dialogue_on else context
             timing: dict[str, Any] = {"start": gap.start, "end": gap.end}
-            dec = await _decide(self.steps, gap, vis, text, prev, timing, fallback, i)
+            key = any(e.key for e in a.events)
+            dec = key_decision() if key else await _decide(self.steps, gap, vis, text, prev, timing, fallback, i)
             dec = await _track_memory(self.steps, memory, vis, dec, timing, i)
             dec = _with_names(dec, memory, text if dialogue_on else "")
             if dec.describe:
                 dec = dec.model_copy(update={"importance": max(dec.importance, *(e.importance for e in a.events))})
                 prev = PrevDescription(text=vis.description, end=gap.end)
-            items.append((gap, vis, dec, timing, a.slot.pause))
+            items.append((gap, vis, dec, timing, a.slot.pause, key))
 
         async def finish(i: int, item: tuple) -> _Draft | None:
-            gap, vis, dec, timing, pause = item
+            gap, vis, dec, timing, pause, key = item
             if not dec.describe:
                 return None
             async with sem:
                 if pause:
-                    return await _write_pause(self.steps, gap, vis, dec, timing, i)
-                return await _write_speak(self.steps, gap, vis, dec, timing, i)
+                    draft = await _write_pause(self.steps, gap, vis, dec, timing, i)
+                else:
+                    draft = await _write_speak(self.steps, gap, vis, dec, timing, i)
+            return dataclasses.replace(draft, key=key) if draft else None
 
         drafts = [d for d in await asyncio.gather(*(finish(i, it) for i, it in enumerate(items))) if d]
         return drafts, {it[0].start: it[3] for it in items}
+
+
+def key_decision() -> Decision:
+    """Un momento clave de la historia siempre se describe: no pasa por CatDecide."""
+    return Decision(describe=True, importance=MAX_IMPORTANCE, review=False, confidence=1.0, tipo="escena",
+                    mode="duck")
 
 
 def _dialogue_window(gap: Gap) -> Window:

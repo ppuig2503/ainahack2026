@@ -103,10 +103,21 @@ def extract_frames(video: Path, gap: Gap, out_dir: Path | None = None) -> list[P
     return paths
 
 
+# Principios generales de audiodescripción profesional (UNE 153020); sin ejemplos de ningún vídeo concreto.
+AD_PRINCIPLES = (
+    "Audio-description principles: describe what a blind viewer needs to follow the plot, not everything"
+    " that is visible; when the picture contradicts or completes what the dialogue says, the picture is the"
+    " point; describe the RESULT of an action (how someone looks or what is now in place) rather than its"
+    " start; say who, where and when at the start and at every scene change; describe only expressions and"
+    " gestures that are visible, never inferred feelings."
+)
+
+
 def base_rules() -> list[str]:
     """Reglas comunes de los prompts de visión (también las usa el de eventos)."""
     return [
         "You are an audio-description assistant for blind and low-vision viewers.",
+        AD_PRINCIPLES,
         "Describe objectively and briefly (1-2 sentences) what is visible"
         " and what changed, in present tense.",
         "Do not interpret emotions or intentions and do not anticipate what happens next.",
@@ -115,7 +126,7 @@ def base_rules() -> list[str]:
         "Copy into on_screen_text ONLY prominent text meant to be read by the"
         " viewer (title cards, credits, captions, large signs or screens that"
         " are the focus of the shot), verbatim and only complete, fully legible"
-        " words; ignore background writing (chalkboards, posters, labels,"
+        " words; ignore background writing (boards, posters, labels,"
         " clothing) and partially visible or cut-off words; empty string if none.",
     ]
 
@@ -128,7 +139,7 @@ def build_prompt(has_prev_shot: bool, context: str = "", opening: bool = False,
         lines.append(
             "These images are the very beginning of the video. Give an establishing"
             " description that LEADS with the PLACE (where we are, and the time of day if"
-            " visible), e.g. \"A high-school classroom.\", and only then says who is there"
+            " visible), e.g. \"A busy market square.\", and only then says who is there"
             " (people by appearance only, never identified) and any prominent title text."
         )
     if look_window is not None:
@@ -144,7 +155,7 @@ def build_prompt(has_prev_shot: bool, context: str = "", opening: bool = False,
         )
     lines.append(
         'Also fill "place": a short English phrase for where the current shot takes place'
-        ' (e.g. "school classroom", "living room with Christmas tree"), and "people": a list of'
+        ' (e.g. "city street at night", "small kitchen"), and "people": a list of'
         ' short appearance labels (clothes, hair, age) of the people who matter in the current'
         ' (now) frame, e.g. "bald man in grey shirt"; empty list if none. Never identify anyone.'
     )
@@ -158,9 +169,9 @@ def _lookback_instructions(t1: float, t2: float) -> str:
         f" with its time m:ss) of what happened from {format_time(t1)} to {format_time(t2)};"
         " people may be talking during it. Image 2 is what is on screen now."
         " Report the single most important visual event or change in that window that a"
-        " blind viewer needs (actions, someone entering or leaving, objects handled, a"
+        " blind viewer needs (actions and their result, objects handled, a"
         ' change of place), never just "someone talks". Prefer what changed over what'
-        " merely remains on screen."
+        " merely remains on screen, and the result of an action over its start."
     )
 
 

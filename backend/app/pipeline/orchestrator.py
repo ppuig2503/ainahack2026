@@ -30,8 +30,8 @@ from ..clients.aina import MissingAinaKeyError
 from ..clients.gemini import MissingGeminiKeyError
 from .. import config
 from ..config import (DIALOGUE_CONTEXT, MIN_GAP_SECONDS, NAME_BIND_MIN_CONFIDENCE, NAME_MAX_ATTEMPTS,
-                      NAMES_ENABLED, OPENING_MAX_WORDS, PAUSE_MAX_WORDS,
-                      PAUSE_MIN_INTERVAL_SECONDS, settings)
+                      NAMES_ENABLED, OPENING_MAX_WORDS, PAUSE_KEY_INTERVAL_SECONDS, PAUSE_MAX_WORDS,
+                      PAUSE_MIN_INTERVAL_SECONDS, STORY_ENABLED, settings)
 from ..schemas import Manifest, Segment
 from . import stubs
 from .decide import HIGH_IMPORTANCE, MAX_IMPORTANCE, Decision, PrevDescription
@@ -43,13 +43,13 @@ from .lookback import add_lookback
 from .memory import (VideoMemory, merge_cast, places_differ, record_evidence, remember_lines,
                      remember_seen, same_text)
 from .names import BINDING_KINDS, NameMention
-from .opening import add_opening, opening_decision
+from .opening import add_opening, opening_decision, with_setting
 from .vision import VisionResult
 from .write import LITERAL_PREFIX, budget_words, rewrite_strict
 
 log = logging.getLogger("descriu.pipeline")
 
-PIPELINE_VERSION = 8  # 8: Gemini mira el vídeo de cada ventana; 7: motor de dos listas (eventos + huecos); 6: nombres de personajes
+PIPELINE_VERSION = 9  # 9: pasada de historia (momentos clave, ambientación); 8: Gemini mira el vídeo de cada ventana; 7: motor de dos listas (eventos + huecos); 6: nombres de personajes
 ATTEMPTS = 3
 FIT_EPSILON = 1e-6  # s; tolerancia al comparar duración de audio y hueco
 BACKOFF = 0.5  # s; se duplica en cada reintento (0,5 / 1 / 2)
@@ -80,6 +80,8 @@ class Steps:
     bind_name: Callable[..., tuple[str | None, float]] | None = None
     # motor de eventos: events(video, ventana, medios de plano, diálogo, frames_dir) -> [Event] (None: sin motor)
     events: Callable[..., list] | None = None
+    # pasada de historia: story(video, bloque, diálogo, resumen anterior, carpeta de trabajo) -> StoryBlock (None: sin ella)
+    story: Callable[..., Any] | None = None
 
 
 def _real_vision(video: Path, gap: Gap, context: str, frames_dir: Path) -> VisionResult:
@@ -130,12 +132,14 @@ def default_steps(offline: bool = False) -> Steps:
     from .factcheck import is_grounded
     from .names import bind_name, extract_names
     from .events import describe_events
+    from .story import describe_story
     return Steps(vision, decide, write, speak, transcribe, sorted(stubbed),
                  places_differ if real_memory else None, merge_cast if real_memory else None,
                  transcribe_region if dialogue else None,
                  is_grounded if real_memory else None, rewrite_strict if real_memory else None,
                  extract_names if names else None, bind_name if names else None,
-                 describe_events if vision is _real_vision else None)
+                 describe_events if vision is _real_vision else None,
+                 describe_story if vision is _real_vision and STORY_ENABLED else None)
 
 
 async def _call(name: str, fn: Callable, *args, timing: dict[str, float] | None = None) -> Any:
@@ -274,7 +278,7 @@ async def process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = "
                        cache_dir: Path | None = None, last_pause_end: float | None = None,
                        memory: VideoMemory | None = None,
                        speech: list[tuple[float, float]] | None = None,
-                       span: tuple[float, float] | None = None, carry: bool = False,
+                       span: tuple[float, float] | None = None, carry: bool = False, story: Any = None,
                        ) -> tuple[list[tuple[Gap, str, Any, Decision]], list[dict[str, Any]]]:
     """Visión -> decisión (serie, encadenando `prev`) -> redacción + voz (paralelo) -> modo por encaje.
 
@@ -289,6 +293,8 @@ async def process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = "
     Con ENGINE_MODE="events" la visión es una llamada por ventana (pipeline/event_engine.py) y los
     huecos se rellenan con el planificador; la apertura y los huecos de ventanas cuya llamada falla
     siguen el camino por hueco. `carry`: quedan eventos para el trozo siguiente (streaming).
+    `story` (pipeline/story.py): historia ya calculada; si falta y hay paso `steps.story`, se calcula (o se
+    lee de la caché) la primera vez que hace falta y así se comparte entre trozos.
     """
     memory = memory if memory is not None else VideoMemory()
     out_dir = cache.video_dir(ing.video_id, cache_dir)
@@ -303,7 +309,11 @@ async def process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = "
     engine = None
     if engine_mode(steps) == "events" and (span or gaps):
         from .event_engine import EventEngine
-        engine = EventEngine(ing, steps, gaps, span or (min(g.start for g in gaps), max(g.end for g in gaps)))
+        span = span or (min(g.start for g in gaps), max(g.end for g in gaps))
+        if story is None and steps.story is not None:
+            from .story import get_story
+            story = await get_story(ing, steps, speech, span, out_dir, sem)
+        engine = EventEngine(ing, steps, gaps, span, story)
     lines = await _load_dialogue(ing, gaps, steps, speech, sem, out_dir, span,
                                  engine.windows if engine else [])
     per_window: list[dict[str, Any]] = []
@@ -312,7 +322,7 @@ async def process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = "
         per_window = await engine.fetch(lines, sem, out_dir / "frames")
         classic = engine.classic_gaps()
     drafts, per_gap = await _gap_drafts(ing, classic, steps, context, prev, sem, out_dir, memory, lines,
-                                        dialogue_on, span)
+                                        dialogue_on, span, story)
     by_start = {g.start: per_gap[i] for i, g in enumerate(classic)}
     if engine:
         e_drafts, e_by_start = await engine.drafts(memory, prev, lines, context, dialogue_on, sem,
@@ -326,7 +336,8 @@ async def process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = "
 
 async def _gap_drafts(ing: Any, gaps: list[Gap], steps: Steps, context: str, prev: PrevDescription | None,
                       sem: asyncio.Semaphore, out_dir: Path, memory: VideoMemory, lines: list[DialogueLine],
-                      dialogue_on: bool, span: tuple[float, float] | None) -> tuple[list["_Draft"], list[dict]]:
+                      dialogue_on: bool, span: tuple[float, float] | None,
+                      story: Any = None) -> tuple[list["_Draft"], list[dict]]:
     """Camino por hueco: visión (paralelo) -> decisión (serie) -> redacción + voz (paralelo)."""
     per_gap: list[dict[str, Any]] = [{"start": g.start, "end": g.end} for g in gaps]
     fallback = [False] * len(gaps)
@@ -337,12 +348,14 @@ async def _gap_drafts(ing: Any, gaps: list[Gap], steps: Steps, context: str, pre
     async def see(i: int, gap: Gap) -> VisionResult:
         async with sem:
             try:
-                return await _call("vision", steps.vision, ing.video_path, gap, texts[i],
-                                   out_dir / "frames", timing=per_gap[i])
+                vis = await _call("vision", steps.vision, ing.video_path, gap, texts[i],
+                                  out_dir / "frames", timing=per_gap[i])
+                return with_setting(vis, story) if gap.opening else vis
             except Exception as exc:  # noqa: BLE001
                 log.warning("vision falló en hueco %d (%.2f s): %s; se usa el stub", i, gap.start, exc)
                 fallback[i] = True
-                return stubs.vision_stub(gap)
+                vis = stubs.vision_stub(gap)
+                return with_setting(vis, story) if gap.opening else vis
 
     visions = await asyncio.gather(*(see(i, g) for i, g in enumerate(gaps)))
 
@@ -496,6 +509,7 @@ class _Draft:
     audio: Any
     fits: bool
     pause: bool = False  # pausa pedida por el planificador de eventos: ya redactada para pausa
+    key: bool = False  # momento clave de la historia: su pausa solo exige PAUSE_KEY_INTERVAL_SECONDS
 
 
 async def _grounded(steps: Steps, vis: VisionResult, text: str, dec: Decision,
@@ -557,11 +571,13 @@ async def _write_speak(steps: Steps, gap: Gap, vis: VisionResult, dec: Decision,
     return _Draft(gap, vis, dec, text, audio, float(audio.duration) <= gap.duration + FIT_EPSILON)
 
 
-def pause_allowed(dec: Decision, start: float, last_pause_end: float | None) -> bool:
-    """Una pausa exige importancia máxima y PAUSE_MIN_INTERVAL_SECONDS desde la última."""
+def pause_allowed(dec: Decision, start: float, last_pause_end: float | None, key: bool = False) -> bool:
+    """Una pausa exige importancia máxima y PAUSE_MIN_INTERVAL_SECONDS desde la última (un momento
+    clave, solo PAUSE_KEY_INTERVAL_SECONDS)."""
     if dec.importance != MAX_IMPORTANCE:
         return False
-    return last_pause_end is None or start - last_pause_end >= PAUSE_MIN_INTERVAL_SECONDS
+    interval = PAUSE_KEY_INTERVAL_SECONDS if key else PAUSE_MIN_INTERVAL_SECONDS
+    return last_pause_end is None or start - last_pause_end >= interval
 
 
 async def _pause_audio(steps: Steps, d: _Draft, sem: asyncio.Semaphore, timing: dict[str, float]) -> Any:
@@ -583,14 +599,14 @@ async def _assign_modes(drafts: list[_Draft], steps: Steps, sem: asyncio.Semapho
     for d in sorted(drafts, key=lambda d: d.gap.start):
         spoken = getattr(d.audio, "text", None) or d.written
         if d.pause:
-            if pause_allowed(d.dec, d.gap.start, last_pause_end):
+            if pause_allowed(d.dec, d.gap.start, last_pause_end, d.key):
                 last_pause_end = d.gap.start + float(d.audio.duration)
                 results.append((d.gap, spoken, d.audio, d.dec.model_copy(update={"mode": "pause"})))
             continue
         if d.fits:
             results.append((d.gap, spoken, d.audio, d.dec.model_copy(update={"mode": "duck"})))
             continue
-        if not pause_allowed(d.dec, d.gap.start, last_pause_end):
+        if not pause_allowed(d.dec, d.gap.start, last_pause_end, d.key):
             log.info("hueco %.2f s: el audio (%.1f s) no cabe en %.1f s y no se permite pausa: se descarta",
                      d.gap.start, d.audio.duration, d.gap.duration)
             continue

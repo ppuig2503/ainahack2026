@@ -9,6 +9,10 @@ Lista 1: eventos visuales (`events.Event`). Lista 2: huecos (silencios) y, si ha
   y ambos son de importancia >= EVENT_COMBINE_MIN_IMPORTANCE, se une un segundo evento en la frase;
 - un evento de importancia 3 que no ha cabido en ningún hueco antes de caducar pide una pausa al
   final del siguiente tramo de voz (respetando el intervalo mínimo entre pausas);
+- los momentos clave (`Event.key`, de la pasada de historia) ganan a cualquier evento de ventana, no se
+  descartan por un cambio de escena y no se unen con ningún otro evento (cada uno va solo en su hueco o pausa); si caducan sin hueco piden pausa
+  aunque haya otra a menos de PAUSE_MIN_INTERVAL_SECONDS, mientras no haya otra pausa en los últimos
+  PAUSE_KEY_INTERVAL_SECONDS (así una pausa normal no se come el momento clave);
 - los eventos que sobran caducan; los que aún pueden decirse en el trozo siguiente pasan a `pending`.
 
 No se llama a CatDecide aquí: el planificador solo propone; la decisión y el modo por encaje
@@ -21,7 +25,8 @@ import math
 from dataclasses import dataclass
 
 from ..config import (EVENT_COMBINE_MIN_IMPORTANCE, EVENT_COMBINE_MIN_WORDS, EVENT_LOW_SLOT_SECONDS,
-                      EVENT_MAX_AGE, EVENT_PENDING_MAX, PAUSE_MAX_WORDS, PAUSE_MIN_INTERVAL_SECONDS, WORDS_PER_SECOND)
+                      EVENT_MAX_AGE, EVENT_PENDING_MAX, PAUSE_KEY_INTERVAL_SECONDS, PAUSE_MAX_WORDS,
+                      PAUSE_MIN_INTERVAL_SECONDS, WORDS_PER_SECOND)
 from .events import MAX_IMPORTANCE, Event
 
 EPS = 1e-6
@@ -59,7 +64,7 @@ def slot_words(slot: Slot) -> int:
 
 
 def _eligible(e: Event, slot: Slot, cutoff: float) -> bool:
-    if e.importance <= 0 or e.t < cutoff - EPS:
+    if e.importance <= 0 or (e.t < cutoff - EPS and not e.key):
         return False
     if e.t > slot.end + EPS or e.t < slot.start - EVENT_MAX_AGE - EPS:
         return False
@@ -67,7 +72,7 @@ def _eligible(e: Event, slot: Slot, cutoff: float) -> bool:
 
 
 def _best(events: list[Event]) -> Event | None:
-    return max(events, key=lambda e: (e.importance, e.t), default=None)
+    return max(events, key=lambda e: (e.key, e.importance, e.t), default=None)
 
 
 def pick_events(candidates: list[Event], slot: Slot) -> tuple[Event, ...]:
@@ -75,6 +80,8 @@ def pick_events(candidates: list[Event], slot: Slot) -> tuple[Event, ...]:
     first = _best(candidates)
     if first is None:
         return ()
+    if first.key:
+        return (first,)  # un momento clave va solo: la frase dice exactamente lo que importa
     rest = [e for e in candidates if e is not first and e.importance >= EVENT_COMBINE_MIN_IMPORTANCE]
     second = _best(rest)
     if (second is None or first.importance < EVENT_COMBINE_MIN_IMPORTANCE
@@ -98,7 +105,7 @@ def _fill_slots(events: list[Event], slots: list[Slot]) -> tuple[list[Assignment
         if not cands:
             continue
         cutoff = _scene_cut(events, _best(cands).t, cutoff)  # el ganador anuncia su escena
-        chosen = pick_events([e for e in cands if e.t >= cutoff - EPS], slot)
+        chosen = pick_events([e for e in cands if e.t >= cutoff - EPS or e.key], slot)
         said.update(chosen)
         out.append(Assignment(slot, chosen))
     return out, said, cutoff
@@ -110,22 +117,32 @@ def pause_point(speech: list[tuple[float, float]], t: float) -> float | None:
     return ends[0] if ends else None
 
 
+def _pause_ok(at: float, interval: float, last_pause_end: float | None, chosen: list[float]) -> bool:
+    """¿Hay `interval` s de distancia a la última pausa anterior y a las ya elegidas aquí?"""
+    if last_pause_end is not None and at - last_pause_end < interval - EPS:
+        return False
+    return all(abs(at - c) >= interval - EPS for c in chosen)
+
+
 def _force_pauses(urgent: list[Event], speech: list[tuple[float, float]], last_pause_end: float | None,
                   taken: list[float]) -> list[Assignment]:
-    """Una pausa por evento esencial sin hueco; sin voz próxima o dentro del intervalo mínimo, caduca."""
+    """Una pausa por evento esencial sin hueco; sin voz próxima o dentro del intervalo mínimo, caduca.
+
+    Los momentos clave van primero y solo exigen PAUSE_KEY_INTERVAL_SECONDS respecto a cualquier pausa.
+    """
     pauses: list[Assignment] = []
-    last_end = last_pause_end
-    for e in sorted(urgent, key=lambda x: x.t):
+    chosen: list[float] = []
+    for e in sorted(urgent, key=lambda x: (not x.key, x.t)):
         at = pause_point(speech, e.t)
         if at is None or at - e.t > EVENT_MAX_AGE:
             continue
-        if any(abs(at - start) < PAUSE_CLASH_SECONDS for start in taken):
+        if any(abs(at - start) < PAUSE_CLASH_SECONDS for start in [*taken, *chosen]):
             continue  # ahí ya habla otro hueco: dos segmentos no pueden empezar a la vez
-        if last_end is not None and at - last_end < PAUSE_MIN_INTERVAL_SECONDS - EPS:
+        interval = PAUSE_KEY_INTERVAL_SECONDS if e.key else PAUSE_MIN_INTERVAL_SECONDS
+        if not _pause_ok(at, interval, last_pause_end, chosen):
             continue
         pauses.append(Assignment(Slot(at, at, pause=True), (e,)))
-        taken = [*taken, at]
-        last_end = at + PAUSE_MAX_WORDS / WORDS_PER_SECOND
+        chosen.append(at)
     return pauses
 
 
@@ -138,9 +155,9 @@ def schedule(events: list[Event], slots: list[Slot], speech: list[tuple[float, f
     """
     ordered = sorted(events, key=lambda e: e.t)
     assignments, said, cutoff = _fill_slots(ordered, slots)
-    live = [e for e in ordered if e not in said and e.t >= cutoff - EPS and e.importance > 0]
+    live = [e for e in ordered if e not in said and (e.t >= cutoff - EPS or e.key) and e.importance > 0]
     carried = [e for e in live if carry and span_end is not None and e.t + EVENT_MAX_AGE > span_end]
     urgent = [e for e in live if e.importance == MAX_IMPORTANCE and e not in carried]
     pauses = _force_pauses(urgent, speech or [], last_pause_end, [a.slot.start for a in assignments])
-    top = sorted(carried, key=lambda e: (e.importance, e.t), reverse=True)[:EVENT_PENDING_MAX]
+    top = sorted(carried, key=lambda e: (e.key, e.importance, e.t), reverse=True)[:EVENT_PENDING_MAX]
     return Plan(sorted([*assignments, *pauses], key=lambda a: a.slot.start), sorted(top, key=lambda e: e.t))
