@@ -34,8 +34,8 @@ from .vision import AD_PRINCIPLES
 
 log = logging.getLogger("descriu.pipeline")
 
-STORY_VERSION = 4
-STORY_VERSION_V4 = 5  # ENGINE_V4: regla de estilo de "text_ca" (frase simple, acción, lugar solo si cambia)
+STORY_VERSION = 5
+STORY_VERSION_V4 = 6  # ENGINE_V4: regla de estilo de "text_ca" (frase simple, acción, lugar solo si cambia)
 V4_TEXT_CA_RULE = ("Write each \"text_ca\" as one simple Catalan subject-verb-object sentence in present tense,"
                    " focused on the visible action or reaction; mention the place only when the scene changes.")
 
@@ -52,6 +52,12 @@ STORY_SCHEMA = {
     "properties": {
         "summary": {"type": "string"},
         "cast": {"type": "array", "items": {"type": "string"}},
+        "names": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"label": {"type": "string"}, "name": {"type": "string"},
+                           "gender": {"type": "string", "enum": ["m", "f", "unknown"]}},
+            "required": ["label", "name", "gender"],
+        }},
         "setting": {"type": "object", "properties": {
             "place": {"type": "string"},
             "time_of_day": {"type": "string"},
@@ -69,7 +75,7 @@ STORY_SCHEMA = {
             "required": ["t", "description", "text_ca", "why_it_matters", "kind"],
         }},
     },
-    "required": ["summary", "cast", "setting", "key_moments"],
+    "required": ["summary", "cast", "names", "setting", "key_moments"],
 }
 
 
@@ -100,10 +106,12 @@ class StoryBlock:
     setting: Setting = field(default_factory=Setting)
     moments: tuple[KeyMoment, ...] = ()
     cast: tuple[str, ...] = ()  # etiquetas estables (catalán) de las personas que importan en el bloque
+    names: tuple[tuple[str, str, str], ...] = ()  # (etiqueta del reparto, nombre, género "m"/"f"/"unknown") seguros
 
     def to_dict(self) -> dict[str, Any]:
         return {"start": self.start, "end": self.end, "summary": self.summary, "setting": asdict(self.setting),
-                "moments": [asdict(m) for m in self.moments], "cast": list(self.cast)}
+                "moments": [asdict(m) for m in self.moments], "cast": list(self.cast),
+                "names": [list(n) for n in self.names]}
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "StoryBlock":
@@ -112,7 +120,10 @@ class StoryBlock:
                           tuple(s.get("elements", ())), int(s.get("people_count", 0)), s.get("opening_ca", ""))
         moments = tuple(KeyMoment(float(m["t"]), m["description"], m.get("why_it_matters", ""), m.get("kind", DEFAULT_KIND), m.get("text_ca", ""))
                         for m in d.get("moments", ()))
-        return cls(float(d["start"]), float(d["end"]), d["summary"], setting, moments, tuple(d.get("cast", ())))
+        names = tuple((str(n[0]), str(n[1]), str(n[2]) if len(n) > 2 else "unknown") for n in d.get("names", ())
+                      if isinstance(n, (list, tuple)) and len(n) >= 2)
+        return cls(float(d["start"]), float(d["end"]), d["summary"], setting, moments, tuple(d.get("cast", ())),
+                   names)
 
 
 @dataclass(frozen=True)
@@ -131,6 +142,12 @@ class Story:
         return merge_cast_labels([c for b in self.blocks for c in b.cast])
 
     @property
+    def names(self) -> list[tuple[str, str, str]]:
+        """Nombres seguros de todos los bloques: sin repetir y sin los que chocan (un nombre con dos
+        etiquetas o una etiqueta con dos nombres se descartan)."""
+        return drop_conflicting_names([n for b in self.blocks for n in b.names])
+
+    @property
     def setting(self) -> Setting | None:
         """Ambientación del principio del vídeo (solo si el primer bloque empieza en 0)."""
         return self.blocks[0].setting if self.blocks and self.blocks[0].start <= 0 else None
@@ -140,6 +157,38 @@ class Story:
         return [Event(m.t, m.description, importance=STORY_KEY_IMPORTANCE, key=True, text_ca=m.text_ca)
                 for b in self.blocks for m in b.moments
                 if span[0] <= m.t < span[1] and m.t >= KEY_OPENING_SECONDS]
+
+
+def _fold(text: str) -> str:
+    return " ".join(text.casefold().split())
+
+
+def drop_conflicting_names(names: list[tuple[str, str, str]]) -> list[tuple[str, str, str]]:
+    """Quita duplicados exactos y TODAS las entradas implicadas en un conflicto (una etiqueta con dos nombres
+    o un nombre con dos etiquetas)."""
+    unique: dict[tuple[str, str], tuple[str, str, str]] = {}
+    for label, name, gender in names:
+        unique.setdefault((_fold(label), _fold(name)), (label, name, gender))
+    by_label: dict[str, set[str]] = {}
+    by_name: dict[str, set[str]] = {}
+    for label, name in unique:
+        by_label.setdefault(label, set()).add(name)
+        by_name.setdefault(name, set()).add(label)
+    return [v for (label, name), v in unique.items() if len(by_label[label]) == 1 and len(by_name[name]) == 1]
+
+
+def _clean_names(values: Any, cast: tuple[str, ...]) -> tuple[tuple[str, str, str], ...]:
+    """Nombres del JSON: solo etiquetas que están en el reparto (con su grafía), sin nombres vacíos ni conflictos."""
+    spelling = {_fold(c): c for c in cast}
+    found: list[tuple[str, str, str]] = []
+    for raw in values if isinstance(values, list) else []:
+        if not isinstance(raw, dict):
+            continue
+        label, name = spelling.get(_fold(_text(raw.get("label")))), _text(raw.get("name"))
+        gender = _text(raw.get("gender")).lower()
+        if label and name:
+            found.append((label, name, gender if gender in ("m", "f") else "unknown"))
+    return tuple(drop_conflicting_names(found))
 
 
 def merge_cast_labels(labels: list[str]) -> list[str]:
@@ -224,6 +273,15 @@ def build_story_prompt(block: Block, dialogue: str = "", prev_summary: str = "",
         " holds, \"start\" only if it merely begins an action}. Key moments must be OUTCOMES and state changes"
         " a viewer needs, never the mere start of an action (not \"they go into the rooms\" but how they look"
         " when they come out). If an action and its result both matter, give ONE moment, placed at the result."
+        " \"names\" = ONLY the people of \"cast\" whose name is CERTAIN: someone addresses them by name or they"
+        " introduce themselves in the dialogue and it is unambiguous which visible person it is, or they match a"
+        " Known character of the context; each {\"label\" = copied EXACTLY from \"cast\", \"name\" = the name in"
+        " its usual Catalan written form without article, \"gender\" = \"m\", \"f\" or \"unknown\"}; leave out"
+        " anyone uncertain (empty list if none). In \"text_ca\" and \"opening_ca\" refer to each person who acts by"
+        " their name from \"names\" (with its Catalan personal article en/la/l') or else by their EXACT \"cast\""
+        " label; never by a generic «un home», «una dona», «una persona», «un noi»,"
+        " «una noia» or «algú». When a new person appears in a key moment, say how they appear (enters"
+        " through the door, appears next to someone...)."
         " Choose the visual moments that carry the story, especially where the picture completes or"
         " contradicts the dialogue, and leave out what the dialogue already makes clear. Never identify anyone.")
     if config.ENGINE_V4:
@@ -288,9 +346,10 @@ def parse_story(raw: str, block: Block) -> StoryBlock:
                       _text(s.get("opening_ca")))
     items = data.get("key_moments") if isinstance(data.get("key_moments"), list) else []
     moments = [m for m in (_clean_moment(i, block[1] - block[0], block[0]) for i in items) if m is not None]
+    cast = tuple(merge_cast_labels(list(_texts(data.get("cast")))))
     return StoryBlock(block[0], block[1], _text(data["summary"]), setting,
-                      tuple(merge_starts(moments)[:STORY_KEY_MOMENTS_MAX]),
-                      tuple(merge_cast_labels(list(_texts(data.get("cast"))))))
+                      tuple(merge_starts(moments)[:STORY_KEY_MOMENTS_MAX]), cast,
+                      _clean_names(data.get("names"), cast))
 
 
 def _match(m: KeyMoment, others: list[KeyMoment]) -> KeyMoment | None:
@@ -315,7 +374,9 @@ def consensus(runs: list[StoryBlock]) -> StoryBlock:
             agreed.append(dataclasses.replace(m, t=round(sum(x.t for x in group) / len(group), 3), kind=kind,
                                               text_ca=m.text_ca))  # la frase, la de la primera llamada
     moments = merge_starts(agreed or list(first.moments))[:STORY_KEY_MOMENTS_MAX]
-    return dataclasses.replace(first, moments=tuple(moments))
+    # un nombre solo se conserva si todas las demás llamadas dan el mismo nombre (a cualquier etiqueta)
+    names = tuple(n for n in first.names if all(any(_fold(n[1]) == _fold(o[1]) for o in r.names) for r in rest))
+    return dataclasses.replace(first, moments=tuple(moments), names=names)
 
 
 def _one_run(clip: bytes, block: Block, prompt: str) -> StoryBlock:

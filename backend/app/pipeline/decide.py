@@ -57,6 +57,7 @@ class Decision(BaseModel):
     dialogue: str = ""  # diálogo de la ventana del hueco (para no repetirlo)
     names: dict[str, str] = {}  # etiqueta -> nombre activo (solo con evidencia suficiente)
     new_names: list[str] = []  # nombres que se presentan ahora (llevan también el aspecto)
+    name_genders: dict[str, str] = {}  # nombre -> "m"/"f" (de la pasada de historia)
     key: bool = False  # momento clave de la historia: si el fact check falla se reintenta sin etiquetas
 
 

@@ -44,19 +44,19 @@ SYSTEM_PROMPT = (
     "Escrius audiodescripcions per a persones cegues. Normes: una sola frase "
     "en català, en present i en tercera persona; descriu només el que es veu, "
     "sense interpretar emocions ni intencions i sense anticipar el que passarà; "
-    "descriu el RESULTAT d'una acció (com va vestit algú, què hi ha ara) i no el seu inici; si la imatge contradiu o completa el diàleg, la imatge és el que importa; no identifiquis ningú pel rostre (fes servir descripcions neutres, com "
-    "«un home» o «una dona»). Fes servir NOMÉS fets presents a la descripció: no "
+    "descriu el RESULTAT d'una acció (com va vestit algú, què hi ha ara) i no el seu inici; si la imatge contradiu o completa el diàleg, la imatge és el que importa; no identifiquis ningú pel rostre: anomena cada persona amb la seva etiqueta del "
+    "repartiment o, si és nova, amb una descripció distintiva curta (roba, cabell, color, el que porta). Fes servir NOMÉS fets presents a la descripció: no "
     "afegeixis objectes, causes, conseqüències ni detalls que no hi siguin; en "
     "cas de dubte, ometeix-ho. Respon només amb la frase, sense cometes ni "
-    "explicacions. Mai no escriguis «l'home» ni «la dona» tot sols: o «un home»/«una dona» "
-    "o l'etiqueta completa."
+    "explicacions. Mai no escriguis «un home», «una dona», «una persona» ni «algú» tot sols, ni «l'home» ni «la dona» tot sols: "
+    "usa l'etiqueta completa o una descripció distintiva."
 )
 
 CAST_RULE = (
     "Personatges ja presentats (etiquetes en català): {cast}. Si una persona de la descripció és "
     "una d'aquestes, usa EXACTAMENT la seva etiqueta; no diguis «un home» ni «una dona» si hi ha "
-    "etiqueta. Si és una persona nova, fes servir una etiqueta curta pel seu aspecte "
-    "(p. ex. «la dona de l'abric vermell»). Exemple: amb l'etiqueta «la dona de l'abric vermell», "
+    "etiqueta. Si és una persona nova, fes servir una etiqueta curta i distintiva pel seu aspecte "
+    "(roba, cabell, color, el que porta; p. ex. «la dona de l'abric vermell»), mai «un home»/«una dona»/«una persona»/«algú» tot sols. Exemple: amb l'etiqueta «la dona de l'abric vermell», "
     "escriu l'etiqueta sempre sencera (mai «l'home» tot sol): «La dona de l'abric vermell obre la porta.», no «Una dona obre la porta.»."
 )
 
@@ -154,14 +154,14 @@ def _complete_partial_label(text: str, label: str, hide) -> str:
     return text
 
 
-def apply_cast_labels(text: str, cast: list[str]) -> str:
+def apply_cast_labels(text: str, cast: list[str], force: bool = False) -> str:
     """Pone la etiqueta del reparto donde ALIA escribe «un home»/«l'home» sin modificador (no en el camino simple).
 
     Solo si es inequívoco: exactamente una etiqueta de ese género (y, para el definido pelado,
     una sola aparición); si no, el definido pelado vuelve a indefinido («un home», «un altre home»).
-    Las etiquetas ya presentes en el texto no se tocan.
+    Las etiquetas ya presentes en el texto no se tocan. `force` aplica también con KEY_PATH="simple".
     """
-    if config.KEY_PATH == "simple":
+    if config.KEY_PATH == "simple" and not force:
         return text
     kept: list[str] = []
 
@@ -181,6 +181,65 @@ def apply_cast_labels(text: str, cast: list[str]) -> str:
         else:
             text = _bare_to_indefinite(text, bare, article)
     return re.sub("\x00(\\d+)\x00", lambda m: kept[int(m.group(1))], text)
+
+
+# Sujetos genéricos sin rasgo distintivo: «un home», «una dona», «una persona», «algú», «l'home» pelado...
+_PEOPLE_NOUNS = "home|dona|persona|noi|noia|nen|nena|senyor|senyora"
+_MODIFIERS = ("amb|de|del|dels|vestit|vestida|que|alt|alta|baix|baixa|gran|jove|ros|rossa|calb|calba|"
+              "vell|vella|moreno|morena|prim|prima|gras|grassa|barbut|barbuda|pelut|pelada|negre|blanc|blanca")
+GENERIC_SUBJECT = re.compile(
+    rf"\b(?:(?:un|una)\s+(?:(?:altre|altra)\s+)?|(?:l['’]|(?:el|la)\s+))({_PEOPLE_NOUNS})\b"
+    rf"(?!\s+(?:(?:{_MODIFIERS})(?!\w)|d['’]))|\b(algú)\b", re.I)
+_MASCULINE_NOUNS = ("home", "noi", "nen", "senyor")
+_FEMININE_NOUNS = ("dona", "noia", "nena", "senyora")
+
+
+def _generic_matches(text: str, labels: tuple[str, ...] | list[str] = ()) -> list[re.Match]:
+    """Coincidencias genéricas; las etiquetas conocidas se tapan antes para no tomarlas por genéricas."""
+    masked = text
+    for label in labels:
+        masked = re.sub(re.escape(label), lambda m: "\x01" * len(m.group(0)), masked, flags=re.I)
+    return list(GENERIC_SUBJECT.finditer(masked))
+
+
+def generic_people(text: str, labels: tuple[str, ...] | list[str] = ()) -> list[str]:
+    """Sujetos genéricos del texto («un home», «una dona», «algú», «l'home» pelado) sin un rasgo distintivo
+    detrás («amb», «de», «vestit», «alt»...). `labels` (etiquetas del reparto) no cuentan como genéricos."""
+    return [m.group(0) for m in _generic_matches(text, labels)]
+
+
+def _label_gender(label: str) -> str:
+    if re.search(rf"\b(?:{'|'.join(_MASCULINE_NOUNS)})\b", label, re.I):
+        return "m"
+    if re.search(rf"\b(?:{'|'.join(_FEMININE_NOUNS)})\b", label, re.I):
+        return "f"
+    return ""
+
+
+def substitute_generic(text: str, decision: Decision, people: list[str] | tuple[str, ...] = ()) -> str:
+    """Si queda un sujeto genérico y `people` contiene exactamente una etiqueta del reparto, la pone en su
+    lugar (el primer genérico, con mayúscula al empezar frase); si no, deja el texto y lo registra."""
+    matches = _generic_matches(text, decision.cast)
+    if not matches:
+        return text
+    cast = {" ".join(c.casefold().split()): c for c in decision.cast}
+    labels = list(dict.fromkeys(cast[k] for p in people if (k := " ".join(p.casefold().split())) in cast))
+    first = matches[0]
+    noun = (first.group(1) or "").lower()
+    gender = "m" if noun in _MASCULINE_NOUNS else "f" if noun in _FEMININE_NOUNS else ""
+    if len(labels) == 1 and not (gender and _label_gender(labels[0]) not in ("", gender)):
+        label = _capitalize_first(labels[0]) if _at_sentence_start(text, first.start()) else labels[0]
+        return text[:first.start()] + label + text[first.end():]
+    log.info("write: persona genèrica sense etiqueta a %r: %s", text, [m.group(0) for m in matches])
+    return text
+
+
+def personalize(text: str, decision: Decision, people: list[str] | tuple[str, ...] = (),
+                force: bool = False) -> str:
+    """Etiquetas del reparto, nombres con su artículo y, si queda un genérico, la etiqueta única de la escena."""
+    text = apply_names(apply_cast_labels(text, decision.cast, force), decision.names, decision.new_names,
+                       decision.name_genders)
+    return substitute_generic(text, decision, people)
 
 
 NAMES_SYSTEM_EXTRA = (
@@ -586,7 +645,7 @@ def write(vision: VisionResult, decision: Decision, budget_words: int, names: tu
     if config.ENGINE_V4 and only_talking(text):
         log.info("write: la frase només diu que algú parla (%s); es descarta", text)
         return ""
-    return apply_names(apply_cast_labels(text, decision.cast), decision.names, decision.new_names)
+    return personalize(text, decision, vision.people)
 
 
 TALK_ONLY = re.compile(r"^\W*(?:\S+\s+){0,4}?(?:parla|parlen|diu|diuen|conversa|conversen|xerra|xerren)"
@@ -612,4 +671,4 @@ def rewrite_strict(vision: VisionResult, decision: Decision, budget_words: int, 
     text = clean(aina.chat(messages, temperature=0.0, max_tokens=WRITE_MAX_TOKENS))
     if count_words(text) > budget_words:
         text = first_sentences_within(text, budget_words) or shorten(text, budget_words)
-    return apply_names(apply_cast_labels(text, decision.cast), decision.names, decision.new_names)
+    return personalize(text, decision, vision.people)

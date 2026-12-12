@@ -143,10 +143,10 @@ def test_confidence_threshold():
 def test_vision_prompt_with_and_without_sheet():
     base = vision_mod.build_prompt(True, "ctx")
     assert vision_mod.build_prompt(True, "ctx", "") == base
-    assert "Never identify or name people by their face" in base
+    assert "Never identify people by their face" in base and "DISTINCTIVE" in base
     hinted = vision_mod.build_prompt(True, "ctx", ctx.vision_hint(sheet()))
     assert "Name a listed character ONLY when" in hinted and "Never name anyone not in the list" in hinted
-    assert "Never identify or name people" not in hinted and "Known characters" in hinted
+    assert "Never identify people by their face" not in hinted and "Known characters" in hinted
 
 
 def test_write_prompt_with_and_without_names():

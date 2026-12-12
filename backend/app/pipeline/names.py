@@ -94,12 +94,17 @@ def bind_name(video: Path, line: DialogueLine, name: str, kind: str, cast: list[
 
 # --- aplicació a la frase ----------------------------------------------------
 
-def personal_article(name: str, label: str) -> str | None:
-    """«en Bruno», «la Berta», «l'Anna», «n'Arnau»; None si no es coneix el gènere de l'etiqueta."""
+def personal_article(name: str, label: str, genders: dict[str, str] | None = None) -> str | None:
+    """«en Bruno», «la Berta», «l'Anna», «n'Arnau»; None si no es coneix el gènere.
+
+    El gènere de `genders` (nom -> m/f, de la passada d'història) té prioritat; si no, el nom de l'etiqueta."""
     vowel = name[:1] in VOWELS
-    if MASCULINE.search(label):
+    gender = (genders or {}).get(name)
+    if gender not in ("m", "f"):
+        gender = "m" if MASCULINE.search(label) else "f" if FEMININE.search(label) else None
+    if gender == "m":
         return f"n'{name}" if vowel else f"en {name}"
-    if FEMININE.search(label):
+    if gender == "f":
         return f"l'{name}" if vowel else f"la {name}"
     return None
 
@@ -113,12 +118,13 @@ def _at_sentence_start(text: str, pos: int) -> bool:
     return not before or before[-1] in ".!?…"
 
 
-def apply_names(text: str, names: dict[str, str], new_names: list[str]) -> str:
-    """Canvia cada etiqueta amb nom actiu pel nom; el primer cop d'un nom nou manté l'aspecte."""
+def apply_names(text: str, names: dict[str, str], new_names: list[str],
+                genders: dict[str, str] | None = None) -> str:
+    """Canvia cada etiqueta amb nom actiu pel nom; el primer cop d'un nom nou manté l'aspecte.
+
+    Sense gènere conegut es posa el nom sol (sense article)."""
     for label, name in names.items():
-        ref = personal_article(name, label)
-        if ref is None:
-            continue
+        ref = personal_article(name, label, genders) or name
         first = name in new_names
         pattern = re.compile(re.escape(label), re.I)
         done = False

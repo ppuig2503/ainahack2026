@@ -43,7 +43,7 @@ from .events import MAX_IMPORTANCE, Event
 EPS = 1e-6
 DENSITY_WINDOW_SECONDS = 60.0  # ventana móvil de la densidad (AD por minuto)
 # Desempate por tipo de evento (v4): acciones y reacciones primero; aspecto y lugar, lo último.
-KIND_RANK = {"action": 2, "reaction": 2, "text": 1, "object": 1, "appearance": 0, "place": 0}
+KIND_RANK = {"entrance": 3, "action": 2, "reaction": 2, "text": 1, "object": 1, "appearance": 0, "place": 0}
 PAUSE_CLASH_SECONDS = 0.05  # una pausa no puede empezar donde ya empieza otro segmento
 
 
@@ -111,7 +111,7 @@ def _split_points(slot: Slot, shot_starts: list[float]) -> list[float]:
 
 def _low_ok(e: Event, slot: Slot) -> bool:
     """¿Cabe un evento de importancia 1 en este hueco? (v4: una acción/reacción ya en huecos de 2 s)."""
-    if config.ENGINE_V4 and e.kind in ("action", "reaction"):
+    if config.ENGINE_V4 and e.kind in ("action", "reaction", "entrance"):
         return slot.duration >= config.EVENT_LOW_SLOT_ACTION_SECONDS - EPS
     return slot.duration >= EVENT_LOW_SLOT_SECONDS - EPS
 

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -47,13 +48,16 @@ class VideoMemory:
     name_misses: dict[str, int] = field(default_factory=dict)  # nombre -> respuestas «none»
     pending: list[dict[str, Any]] = field(default_factory=list)  # eventos sin decir (motor de eventos)
     cast_fixed: bool = False  # el reparto viene de la pasada de historia: no se amplía por hueco
+    introduced_people: list[str] = field(default_factory=list)  # etiquetas/nombres de personas ya presentadas al oyente
+    name_genders: dict[str, str] = field(default_factory=dict)  # nombre -> "m"/"f" (de la pasada de historia)
 
     def to_json(self) -> dict[str, Any]:
         return {"place": self.place, "cast": list(self.cast), "seen": list(self.seen),
                 "names": dict(self.names), "name_evidence": {k: dict(v) for k, v in self.name_evidence.items()},
                 "introduced": list(self.introduced), "name_lines": list(self.name_lines),
                 "name_misses": dict(self.name_misses),
-                "pending": [dict(e) for e in self.pending], "cast_fixed": self.cast_fixed}
+                "pending": [dict(e) for e in self.pending], "cast_fixed": self.cast_fixed,
+                "introduced_people": list(self.introduced_people), "name_genders": dict(self.name_genders)}
 
     @classmethod
     def from_json(cls, data: dict[str, Any] | None) -> "VideoMemory":
@@ -62,7 +66,8 @@ class VideoMemory:
                    dict(data.get("names", {})),
                    {k: dict(v) for k, v in data.get("name_evidence", {}).items()},
                    list(data.get("introduced", [])), list(data.get("name_lines", [])), dict(data.get("name_misses", {})),
-                   [dict(e) for e in data.get("pending", [])], bool(data.get("cast_fixed", False)))
+                   [dict(e) for e in data.get("pending", [])], bool(data.get("cast_fixed", False)),
+                   list(data.get("introduced_people", [])), dict(data.get("name_genders", {})))
 
     def copy(self) -> "VideoMemory":
         return VideoMemory.from_json(self.to_json())
@@ -125,8 +130,47 @@ def record_evidence(memory: VideoMemory, label: str, name: str) -> None:
     """Suma una observación (etiqueta, nombre) y recalcula los nombres activos."""
     per_name = memory.name_evidence.setdefault(label, {})
     per_name[name] = per_name.get(name, 0) + 1
-    memory.names = active_names(memory.name_evidence)
+    # los nombres de la pasada de historia (sin evidencia por etiqueta) se conservan
+    kept = {l: n for l, n in memory.names.items() if l not in memory.name_evidence}
+    memory.names = {**kept, **active_names(memory.name_evidence)}
 
 
 def remember_lines(done: list[float], starts: list[float]) -> list[float]:
     return [*done, *starts][-NAME_LINES_MAX:]
+
+
+def people_hint(memory: VideoMemory) -> str:
+    """Texto en inglés para los prompts de Gemini con el reparto (etiquetas catalanas, nombres si se conocen).
+
+    Vacío si no hay reparto."""
+    if not memory.cast:
+        return ""
+    lines = ["People in this video (Catalan labels; when one of them appears, put their EXACT label in"
+             ' "people" and refer to them in the description by their name if given, else by the exact label):']
+    for label in memory.cast:
+        name = memory.names.get(label)
+        lines.append(f"- «{label}» = {name}" if name else f"- «{label}»")
+    if memory.introduced_people:
+        lines.append("Already introduced to the listener: " + "; ".join(memory.introduced_people))
+    return "\n".join(lines)
+
+
+def add_introduced(memory: VideoMemory, *items: str) -> None:
+    known = {_norm(x) for x in memory.introduced_people}
+    for item in items:
+        if item.strip() and _norm(item) not in known:
+            memory.introduced_people.append(item)
+            known.add(_norm(item))
+
+
+def mark_introduced(memory: VideoMemory, texts: list[str]) -> None:
+    """Marca como presentada a cada persona (etiqueta del reparto o nombre) que aparece en algún texto final."""
+    blob = _norm(" ".join(texts))
+    if not blob:
+        return
+    for label in memory.cast:
+        if _norm(label) in blob:
+            add_introduced(memory, label)
+    for label, name in memory.names.items():
+        if _norm(name) and re.search(rf"(?<!\w){re.escape(_norm(name))}(?!\w)", blob):
+            add_introduced(memory, label, name)
