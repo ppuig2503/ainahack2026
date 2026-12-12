@@ -116,3 +116,29 @@ def test_without_span_only_window_lines(tmp_path):
     extra = []
     _, mem = _run_names(tmp_path, lambda *a: (LABEL, 0.9), span=None, extra=extra)
     assert extra == [] and mem.names == {}
+
+
+def test_stops_after_max_attempts_and_binds_in_parallel():
+    calls = []
+    steps = orch.Steps(None, None, None, None, bind_name=lambda *a: calls.append(a[2]) or (None, 0.9))
+    mem = VideoMemory(cast=[LABEL])
+    gap = Gap(90.0, 95.0, SHOT, None, 0)
+    ing = IngestResult("fake", Path("fake.mp4"), Path("a.wav"), 100.0, [SHOT])
+    sem = asyncio.Semaphore(4)
+    ments = [(DialogueLine(float(k), k + 0.5, "x"), nm.NameMention(0, "Bruno", "addressed")) for k in range(5)]
+    asyncio.run(orch._update_names(steps, mem, ing, gap, ments[:4], Path("/tmp"), {}, sem))
+    assert len(calls) == 4 and mem.name_misses == {"Bruno": 4}
+    asyncio.run(orch._update_names(steps, mem, ing, gap, ments[4:], Path("/tmp"), {}, sem))
+    assert len(calls) == 4  # ya no se intenta
+
+
+def test_names_disabled_by_default(monkeypatch):
+    from backend.app import config
+    assert config.NAMES_ENABLED is False
+    monkeypatch.setattr(orch.settings.__class__, "has_aina_key", property(lambda s: True))
+    monkeypatch.setattr(orch.settings.__class__, "has_gemini_key", property(lambda s: True))
+    steps = orch.default_steps()
+    assert steps.extract_names is None and steps.bind_name is None
+    monkeypatch.setattr(orch, "NAMES_ENABLED", True)
+    steps = orch.default_steps()
+    assert steps.extract_names is not None and steps.bind_name is not None

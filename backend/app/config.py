@@ -84,6 +84,8 @@ DIALOGUE_MAX_WORDS: int = 60  # palabras de diálogo que se pasan a cada hueco (
 # Verificación de la frase escrita contra la descripción visual (CatDecide sí/no).
 FACTCHECK_MIN_CONFIDENCE: float = 0.7
 # Nombres de personajes: evidencia mínima consistente y confianza mínima de cada observación.
+NAMES_ENABLED: bool = False  # opt-in: extrae nombres del diálogo y los lía a personajes
+NAME_MAX_ATTEMPTS: int = 3  # respuestas «none» tras las que se deja de intentar un nombre
 NAME_MIN_EVIDENCE: int = 2
 NAME_BIND_MIN_CONFIDENCE: float = 0.6
 NAME_BIND_FRAME_FRACTIONS: tuple[float, ...] = (1 / 3, 2 / 3)

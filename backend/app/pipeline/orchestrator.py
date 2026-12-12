@@ -28,7 +28,8 @@ from typing import Any, Callable
 from .. import cache
 from ..clients.aina import MissingAinaKeyError
 from ..clients.gemini import MissingGeminiKeyError
-from ..config import (DIALOGUE_CONTEXT, MIN_GAP_SECONDS, NAME_BIND_MIN_CONFIDENCE, OPENING_MAX_WORDS, PAUSE_MAX_WORDS,
+from ..config import (DIALOGUE_CONTEXT, MIN_GAP_SECONDS, NAME_BIND_MIN_CONFIDENCE, NAME_MAX_ATTEMPTS,
+                      NAMES_ENABLED, OPENING_MAX_WORDS, PAUSE_MAX_WORDS,
                       PAUSE_MIN_INTERVAL_SECONDS, settings)
 from ..schemas import Manifest, Segment
 from . import stubs
@@ -122,14 +123,14 @@ def default_steps(offline: bool = False) -> Steps:
         decide, transcribe = stubs.decide_stub, None
         stubbed += ["decide", "transcribe"]
     real_memory = not offline and settings.has_aina_key
+    names = NAMES_ENABLED and dialogue and real_memory and vision is _real_vision
     from .factcheck import is_grounded
     from .names import bind_name, extract_names
     return Steps(vision, decide, write, speak, transcribe, sorted(stubbed),
                  places_differ if real_memory else None, merge_cast if real_memory else None,
                  transcribe_region if dialogue else None,
                  is_grounded if real_memory else None, rewrite_strict if real_memory else None,
-                 extract_names if dialogue and real_memory else None,
-                 bind_name if dialogue and real_memory and vision is _real_vision else None)
+                 extract_names if names else None, bind_name if names else None)
 
 
 async def _call(name: str, fn: Callable, *args, timing: dict[str, float] | None = None) -> Any:
@@ -306,7 +307,7 @@ async def process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = "
         dec = await _decide(steps, gap, visions[i], texts[i], prev, per_gap[i], fallback, i)
         dec = await _track_memory(steps, memory, visions[i], dec, per_gap[i], i)
         if dialogue_on:
-            await _update_names(steps, memory, ing, gap, mentions, out_dir / "frames", per_gap[i])
+            await _update_names(steps, memory, ing, gap, mentions, out_dir / "frames", per_gap[i], sem)
         dec = _with_names(dec, memory, texts[i] if dialogue_on else "")
         decisions.append(dec)
         if dec.describe:
@@ -392,7 +393,9 @@ async def _bind_mention(steps: Steps, memory: VideoMemory, ing: Any, line: Dialo
         log.warning("bind_name falló (%s): se ignora %s", exc, mention.name)
         return
     log.info("nombre %r (%s, %.2f s) -> %r (confianza %.2f)", mention.name, mention.kind, line.start, label, conf)
-    if label is not None and conf >= NAME_BIND_MIN_CONFIDENCE:
+    if label is None:
+        memory.name_misses[mention.name] = memory.name_misses.get(mention.name, 0) + 1
+    elif conf >= NAME_BIND_MIN_CONFIDENCE:
         record_evidence(memory, label, mention.name)
 
 
@@ -416,14 +419,19 @@ async def _extract_mentions(steps: Steps, memory: VideoMemory, lines: list[Dialo
 
 async def _update_names(steps: Steps, memory: VideoMemory, ing: Any, gap: Gap,
                         mentions: list[tuple[DialogueLine, NameMention]], frames_dir: Path,
-                        timing: dict[str, float]) -> None:
+                        timing: dict[str, float], sem: asyncio.Semaphore) -> None:
     """Menciones de líneas anteriores al final del hueco aún no vistas -> evidencia por etiqueta."""
     if not mentions or not memory.cast:
         return
     due = [(ln, m) for ln, m in mentions if ln.start < gap.end and ln.start not in memory.name_lines]
     memory.name_lines = remember_lines(memory.name_lines, sorted({ln.start for ln, _ in due}))
-    for ln, m in due:
-        await _bind_mention(steps, memory, ing, ln, m, frames_dir, timing)
+    todo = [(ln, m) for ln, m in due if memory.name_misses.get(m.name, 0) < NAME_MAX_ATTEMPTS]
+
+    async def one(ln: DialogueLine, m: NameMention) -> None:
+        async with sem:
+            await _bind_mention(steps, memory, ing, ln, m, frames_dir, timing)
+
+    await asyncio.gather(*(one(ln, m) for ln, m in todo))
 
 
 def _with_names(dec: Decision, memory: VideoMemory, dialogue: str) -> Decision:
