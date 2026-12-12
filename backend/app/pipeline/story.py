@@ -21,7 +21,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ..config import (KEY_DEDUPE_SECONDS, KEY_OPENING_SECONDS, STORY_BLOCK_SECONDS, STORY_KEY_IMPORTANCE,
+from ..config import (KEY_DEDUPE_SECONDS, KEY_MERGE_SECONDS, KEY_OPENING_SECONDS, STORY_BLOCK_SECONDS, STORY_KEY_IMPORTANCE,
                       STORY_KEY_MOMENTS_MAX, STORY_MAX_SECONDS, STORY_VIDEO_MAX_MB)
 from .dialogue import DialogueLine, dialogue_regions, regions_in_windows, transcribe_cached
 from .events import Event, format_dialogue
@@ -31,6 +31,8 @@ from .vision import AD_PRINCIPLES
 log = logging.getLogger("descriu.pipeline")
 
 STORY_VERSION = 2
+KINDS = ("start", "result", "state")
+DEFAULT_KIND = "state"
 MARGIN = 1.0  # s; tolerancia al validar que `t` cae dentro del bloque
 Block = tuple[float, float]
 
@@ -47,8 +49,9 @@ STORY_SCHEMA = {
         "key_moments": {"type": "array", "items": {
             "type": "object",
             "properties": {"t": {"type": "number"}, "description": {"type": "string"},
-                           "why_it_matters": {"type": "string"}},
-            "required": ["t", "description", "why_it_matters"],
+                           "why_it_matters": {"type": "string"},
+                           "kind": {"type": "string", "enum": list(KINDS)}},
+            "required": ["t", "description", "why_it_matters", "kind"],
         }},
     },
     "required": ["summary", "setting", "key_moments"],
@@ -60,6 +63,7 @@ class KeyMoment:
     t: float
     description: str
     why_it_matters: str = ""
+    kind: str = DEFAULT_KIND  # "start" (empieza una acción), "result" (su resultado) o "state" (un estado visible)
 
 
 @dataclass(frozen=True)
@@ -86,7 +90,7 @@ class StoryBlock:
     def from_dict(cls, d: dict[str, Any]) -> "StoryBlock":
         s = d.get("setting") or {}
         setting = Setting(s.get("place", ""), s.get("time", ""), tuple(s.get("people", ())), s.get("at_start", ""))
-        moments = tuple(KeyMoment(float(m["t"]), m["description"], m.get("why_it_matters", ""))
+        moments = tuple(KeyMoment(float(m["t"]), m["description"], m.get("why_it_matters", ""), m.get("kind", DEFAULT_KIND))
                         for m in d.get("moments", ()))
         return cls(float(d["start"]), float(d["end"]), d["summary"], setting, moments)
 
@@ -155,8 +159,11 @@ def build_story_prompt(block: Block, dialogue: str = "", prev_summary: str = "")
         " atmosphere), WITHOUT revealing anything that happens later}; \"key_moments\" = between 3 and"
         f" {STORY_KEY_MOMENTS_MAX} items in time order, each {{\"t\" = seconds FROM THE START OF THE CLIP"
         " when the moment is visible, \"description\" = one factual sentence in English, present tense,"
-        " describing the RESULT that can be seen, \"why_it_matters\" = why a blind viewer needs it}. If an action"
-        " and its result both matter, give ONE moment, placed at the result, not one for the start."
+        " describing the RESULT that can be seen, \"why_it_matters\" = why a blind viewer needs it, \"kind\" ="
+        " \"result\" if it is the outcome of an action or a change, \"state\" if it is something visible that"
+        " holds, \"start\" only if it merely begins an action}. Key moments must be OUTCOMES and state changes"
+        " a viewer needs, never the mere start of an action (not \"they go into the rooms\" but how they look"
+        " when they come out). If an action and its result both matter, give ONE moment, placed at the result."
         " Choose the visual moments that carry the story, especially where the picture completes or"
         " contradicts the dialogue, and leave out what the dialogue already makes clear. Never identify anyone.")
     return "\n".join(lines)
@@ -175,7 +182,23 @@ def _clean_moment(raw: Any, duration: float, offset: float) -> KeyMoment | None:
         return None
     if not description or not (-MARGIN <= t <= duration + MARGIN):
         return None
-    return KeyMoment(round(min(max(t, 0.0), duration) + offset, 3), description, _text(raw.get("why_it_matters")))
+    kind = _text(raw.get("kind")).lower()
+    return KeyMoment(round(min(max(t, 0.0), duration) + offset, 3), description, _text(raw.get("why_it_matters")),
+                     kind if kind in KINDS else DEFAULT_KIND)
+
+
+def merge_starts(moments: list[KeyMoment]) -> list[KeyMoment]:
+    """Resultado antes que inicio: un `start` seguido de otro momento a <= KEY_MERGE_SECONDS se funde en él
+    (se queda el posterior, con su descripción del resultado); un `start` suelto solo se conserva si no hay
+    ningún `result` en el bloque."""
+    ordered = sorted(moments, key=lambda m: m.t)
+    has_result = any(m.kind == "result" for m in ordered)
+    kept = []
+    for i, m in enumerate(ordered):
+        if m.kind == "start" and (has_result or any(0 < n.t - m.t <= KEY_MERGE_SECONDS for n in ordered[i + 1:])):
+            continue
+        kept.append(m)
+    return kept
 
 
 def parse_story(raw: str, block: Block) -> StoryBlock:
@@ -192,7 +215,7 @@ def parse_story(raw: str, block: Block) -> StoryBlock:
     items = data.get("key_moments") if isinstance(data.get("key_moments"), list) else []
     moments = [m for m in (_clean_moment(i, block[1] - block[0], block[0]) for i in items) if m is not None]
     return StoryBlock(block[0], block[1], _text(data["summary"]), setting,
-                      tuple(sorted(moments, key=lambda m: m.t)[:STORY_KEY_MOMENTS_MAX]))
+                      tuple(merge_starts(moments)[:STORY_KEY_MOMENTS_MAX]))
 
 
 def describe_story(video: Path, block: Block, dialogue: str, prev_summary: str, work_dir: Path) -> StoryBlock:

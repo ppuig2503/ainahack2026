@@ -266,3 +266,32 @@ def test_two_colliding_key_pauses_are_combined_into_one():
 def test_key_events_expire_sooner_for_slots():
     plan = schedule([key(1.0, "a")], [Slot(14.0, 20.0)], [])
     assert [(a.slot.pause, a.slot.start) for a in plan.assignments] == [(True, 1.0)]
+
+
+# --- resultado antes que inicio ------------------------------------------------------------
+
+def km(t, kind, d="x"):
+    return st.KeyMoment(t, d, "", kind)
+
+
+def test_start_is_merged_into_later_moment_within_window():
+    out = st.merge_starts([km(21, "start", "go in"), km(26, "result", "come out dressed up")])
+    assert [(m.t, m.description) for m in out] == [(26, "come out dressed up")]
+
+
+def test_start_far_from_next_moment_is_kept_only_when_there_is_no_result():
+    assert [m.t for m in st.merge_starts([km(5, "start"), km(40, "state")])] == [5, 40]
+    assert [m.t for m in st.merge_starts([km(5, "start"), km(40, "result")])] == [40]
+
+
+def test_parse_story_reads_kind_and_defaults_unknown():
+    items = [{"t": 10, "description": "a", "why_it_matters": "", "kind": "result"},
+             {"t": 30, "description": "b", "why_it_matters": "", "kind": "weird"}]
+    b = st.parse_story(raw(key_moments=items), BLOCK)
+    assert [m.kind for m in b.moments] == ["result", "state"]
+    assert st.StoryBlock.from_dict(b.to_dict()) == b
+
+
+def test_prompt_asks_for_outcomes_not_starts():
+    p = st.build_story_prompt(BLOCK)
+    assert "OUTCOMES" in p and "\"kind\"" in p
