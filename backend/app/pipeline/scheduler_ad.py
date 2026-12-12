@@ -37,7 +37,7 @@ from ..config import (EVENT_COMBINE_MIN_IMPORTANCE, EVENT_COMBINE_MIN_WORDS, EVE
                       KEY_MIN_SLOT_SECONDS,
                       KEY_PAUSE_SEARCH_SECONDS, PAUSE_KEY_INTERVAL_SECONDS, PAUSE_MAX_WORDS,
                       PAUSE_MIN_INTERVAL_SECONDS)
-from .. import config
+from .. import config, profile
 from .events import MAX_IMPORTANCE, Event
 
 EPS = 1e-6
@@ -121,6 +121,8 @@ def _eligible(e: Event, slot: Slot, cutoff: float, relax: bool = False, strict: 
     `strict` (v4, densidad máxima): solo importancia >= 2 o momentos clave."""
     if e.importance <= 0 or (e.t < cutoff - EPS and not e.key):
         return False
+    if e.importance < profile.min_importance() and not e.key:
+        return False  # perfil «Breu»: solo lo importante
     if e.key and slot.duration < KEY_MIN_SLOT_SECONDS - EPS:
         return False  # su frase no cabría: pausa en un corte de frase
     max_age = KEY_MAX_AGE_SECONDS if e.key else EVENT_MAX_AGE
@@ -184,8 +186,8 @@ def _fill_slots(events: list[Event], slots: list[Slot], last_said: float | None 
         if config.ENGINE_V4:
             per_min = density(starts, slot.start)
             silent = last_said is not None and slot.start - last_said >= config.COVERAGE_MAX_SILENCE_SECONDS - EPS
-            relax = per_min < config.AD_TARGET_PER_MIN or silent
-            strict = per_min >= config.AD_MAX_PER_MIN and not silent
+            relax = per_min < profile.target_per_min() or silent
+            strict = per_min >= profile.max_per_min() and not silent
         cands = [e for e in events if e not in said and _eligible(e, slot, cutoff, relax, strict)]
         if not cands:
             continue
@@ -304,6 +306,8 @@ def schedule(events: list[Event], slots: list[Slot], speech: list[tuple[float, f
     live = [e for e in ordered if e not in said and (e.t >= cutoff - EPS or e.key) and e.importance > 0]
     carried = [e for e in live if carry and span_end is not None and e.t + EVENT_MAX_AGE > span_end]
     urgent = [e for e in live if e.importance == MAX_IMPORTANCE and e not in carried]
-    pauses = _force_pauses(urgent, speech or [], last_pause_end, [a.slot.start for a in assignments])
+    # Perfil «Breu»: nunca se para el vídeo, así que no se piden pausas.
+    pauses = (_force_pauses(urgent, speech or [], last_pause_end, [a.slot.start for a in assignments])
+              if profile.pauses_allowed() else [])
     top = sorted(carried, key=_rank, reverse=True)[:EVENT_PENDING_MAX]
     return Plan(sorted([*assignments, *pauses], key=lambda a: a.slot.start), sorted(top, key=lambda e: e.t))

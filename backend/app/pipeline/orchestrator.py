@@ -29,7 +29,7 @@ from typing import Any, Callable
 from .. import cache
 from ..clients.aina import MissingAinaKeyError
 from ..clients.gemini import MissingGeminiKeyError
-from .. import config
+from .. import config, profile
 from ..config import (DIALOGUE_CONTEXT, MIN_GAP_SECONDS, NAME_BIND_MIN_CONFIDENCE, NAME_MAX_ATTEMPTS,
                       NAMES_ENABLED, OPENING_MAX_WORDS, PAUSE_KEY_INTERVAL_SECONDS, PAUSE_MAX_WORDS,
                       PAUSE_MIN_INTERVAL_SECONDS, STORY_ENABLED, settings)
@@ -186,23 +186,28 @@ def _lock(video_id: str) -> asyncio.Lock:
 
 async def process(video_path: str | Path, *, min_gap: float | None = None, offline: bool = False,
                   force: bool = False, steps: Steps | None = None,
-                  cache_dir: Path | None = None) -> Manifest:
-    """Manifest del vídeo; de la caché si es válido (salvo `force`)."""
+                  cache_dir: Path | None = None, profile_name: str | None = None) -> Manifest:
+    """Manifest del vídeo; de la caché si es válido (salvo `force`).
+
+    `profile_name` ("brief" | "extended", ver profile.py) cambia los ajustes del motor solo en esta ejecución
+    y entra en los parámetros de la caché."""
     video_path = Path(video_path).resolve()
     if not video_path.is_file():
         raise FileNotFoundError(video_path)
     steps = steps or default_steps(offline)
-    min_gap = config.min_gap() if min_gap is None else min_gap
+    min_gap = profile.min_gap_for(profile_name) if min_gap is None else min_gap
     video_id = video_path.stem
     sheet = await asyncio.to_thread(_sheet_for, video_id, video_path, steps, cache_dir)
     params = {"min_gap": min_gap, "stubbed": steps.stubbed, "pipeline_version": pipeline_version(),
-              "engine": engine_mode(steps), "sheet": ctx.sheet_digest(sheet)}
+              "engine": engine_mode(steps), "sheet": ctx.sheet_digest(sheet),
+              **({"profile": profile_name} if profile_name else {})}
     if not force and (hit := cache.load(video_id, video_path, params, cache_dir)):
         return hit
     async with _lock(video_id):
         if not force and (hit := cache.load(video_id, video_path, params, cache_dir)):
             return hit  # otra petición lo acaba de generar
-        manifest, timings = await _run(video_path, min_gap, steps, cache_dir, sheet)
+        with profile.use(profile_name):
+            manifest, timings = await _run(video_path, min_gap, steps, cache_dir, sheet)
         cache.save(manifest, video_path, params, timings, cache_dir)
         return manifest
 
@@ -663,7 +668,7 @@ async def _write_speak(steps: Steps, gap: Gap, vis: VisionResult, dec: Decision,
 def pause_allowed(dec: Decision, start: float, last_pause_end: float | None, key: bool = False) -> bool:
     """Una pausa exige importancia máxima y PAUSE_MIN_INTERVAL_SECONDS desde la última (un momento
     clave, solo PAUSE_KEY_INTERVAL_SECONDS)."""
-    if dec.importance != MAX_IMPORTANCE:
+    if dec.importance != MAX_IMPORTANCE or not profile.pauses_allowed():
         return False
     interval = PAUSE_KEY_INTERVAL_SECONDS if key else PAUSE_MIN_INTERVAL_SECONDS
     return last_pause_end is None or start - last_pause_end >= interval
@@ -672,11 +677,11 @@ def pause_allowed(dec: Decision, start: float, last_pause_end: float | None, key
 def micro_pause_allowed(d: "_Draft", last_pause_end: float | None) -> bool:
     """(v4) Micropausa: el audio ya hecho no cabe en el hueco pero es corto e importante; el vídeo se para
     mientras se dice en vez de descartarlo (ver MICRO_PAUSE_* en config)."""
-    if not config.ENGINE_V4 or d.key or d.dec.opening:
+    if not config.ENGINE_V4 or d.key or d.dec.opening or not profile.micro_pauses_allowed():
         return False
-    if d.dec.importance < config.MICRO_PAUSE_MIN_IMPORTANCE or float(d.audio.duration) > config.MICRO_PAUSE_MAX_SECONDS:
+    if d.dec.importance < config.MICRO_PAUSE_MIN_IMPORTANCE or float(d.audio.duration) > profile.micro_pause_max_seconds():
         return False
-    return last_pause_end is None or d.gap.start - last_pause_end >= config.MICRO_PAUSE_INTERVAL_SECONDS
+    return last_pause_end is None or d.gap.start - last_pause_end >= profile.micro_pause_interval()
 
 
 async def _pause_audio(steps: Steps, d: _Draft, sem: asyncio.Semaphore, timing: dict[str, float]) -> Any:

@@ -15,7 +15,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from .. import config
+from .. import config, profile
 from ..config import EVENT_WINDOW_SECONDS, KEY_PAUSE_COMBINED_WORDS, PAUSE_MAX_WORDS
 from .decide import MAX_IMPORTANCE, Decision, PrevDescription
 from .dialogue import DialogueLine, lines_in_window
@@ -232,9 +232,9 @@ def _enforce_coverage(dec: Decision, a: Assignment, gap: Gap, starts: list[float
     if dec.describe or a.slot.pause:
         return dec
     best = max(e.importance for e in a.events)
-    low_density = density(starts, gap.start) < config.AD_TARGET_PER_MIN and best >= 2
+    low_density = density(starts, gap.start) < profile.target_per_min() and best >= max(2, profile.min_importance())
     silent = (last_said is not None and gap.start - last_said >= config.COVERAGE_MAX_SILENCE_SECONDS - 1e-6
-              and best >= 1)
+              and best >= max(1, profile.min_importance()))
     if not (low_density or silent):
         return dec
     return dec.model_copy(update={"describe": True, "review": True, "importance": max(dec.importance, best)})

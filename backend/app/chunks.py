@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from . import cache
-from . import config
+from . import config, profile
 from .config import PAUSE_MIN_INTERVAL_SECONDS, settings
 from .pipeline import context as ctx
 from .pipeline.decide import PrevDescription
@@ -235,12 +235,13 @@ async def prepare(video_id: str, video_path: str | Path, *, min_gap: float | Non
         return Prepared(video_id, video_path, ing.duration, ing, gaps, context, chunk_seconds, sheet, speech)
 
 
-def params(prep: Prepared, steps: Steps, min_gap: float) -> dict[str, Any]:
-    """Parámetros que invalidan la caché de los trozos."""
+def params(prep: Prepared, steps: Steps, min_gap: float, profile_name: str | None = None) -> dict[str, Any]:
+    """Parámetros que invalidan la caché de los trozos (`profile_name`: perfil Breu/Extensa, ver profile.py)."""
     return _norm({"video": cache.fingerprint(prep.video_path), "min_gap": min_gap, "stubbed": steps.stubbed,
                   "pipeline_version": pipeline_version(), "engine": engine_mode(steps), "chunk_seconds": prep.chunk_seconds,
                   "context": bool(prep.context), "dialogue": prep.speech is not None,
-                  "sheet": ctx.sheet_digest(prep.sheet), **({"engine_v4": True} if config.ENGINE_V4 else {})})
+                  "sheet": ctx.sheet_digest(prep.sheet), **({"engine_v4": True} if config.ENGINE_V4 else {}),
+                  **({"profile": profile_name} if profile_name else {})})
 
 
 # --- trozos --------------------------------------------------------------------
@@ -393,14 +394,16 @@ async def process_chunk(prep: Prepared, n: int, *, steps: Steps, params: dict[st
         if config.ENGINE_V4:
             recent, last_said = _said_before(prep, n, params, cache_dir)
             v4 = {"recent": recent, "last_said": last_said}
-        results, per_gap = await process_gaps(ing, prep.gaps_in(n), steps, prep.context, prev=prev, sem=sem,
-                                              cache_dir=cache_dir, memory=memory, speech=prep.speech,
-                                              span=prep.chunk_range(n), carry=n < prep.n_chunks - 1, story_progressive=True,
-                                              last_pause_end=_last_pause_end(prep, n, params, cache_dir),
-                                              sheet_hint=ctx.with_introduced(ctx.vision_hint(prep.sheet), introduced),
-                                              names=tuple(ctx.writer_names(prep.sheet)),
-                                              fix=(lambda t: ctx.fix_names(t, prep.sheet, introduced))
-                                              if ctx.reliable(prep.sheet) else None, **v4)
+        with profile.use(params.get("profile")):  # perfil de la petición (Breu/Extensa), None: el de siempre
+            results, per_gap = await process_gaps(ing, prep.gaps_in(n), steps, prep.context, prev=prev, sem=sem,
+                                                  cache_dir=cache_dir, memory=memory, speech=prep.speech,
+                                                  span=prep.chunk_range(n), carry=n < prep.n_chunks - 1,
+                                                  story_progressive=True,
+                                                  last_pause_end=_last_pause_end(prep, n, params, cache_dir),
+                                                  sheet_hint=ctx.with_introduced(ctx.vision_hint(prep.sheet), introduced),
+                                                  names=tuple(ctx.writer_names(prep.sheet)),
+                                                  fix=(lambda t: ctx.fix_names(t, prep.sheet, introduced))
+                                                  if ctx.reliable(prep.sheet) else None, **v4)
         segments = _place(prep, results, cache_dir)
         if config.ENGINE_V4:  # un evento pendiente no se dice en un instante ya pasado (otro trozo pudo decirlo ya)
             segments = [x for x in segments if x.start >= prep.chunk_range(n)[0] - PAST_TOLERANCE_SECONDS]
