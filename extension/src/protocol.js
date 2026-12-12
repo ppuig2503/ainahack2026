@@ -2,6 +2,8 @@
 const Descriu = (() => {
   const defaults = Object.freeze({
     mode: "duck", output: "voice", duckLevel: 25,
+    // Ganancia extra de la descripción sobre el volumen del reproductor (la voz ya sale a -16 LUFS).
+    adBoost: 1.0,
     backend: "http://localhost:8000", showText: false, wait: true
   });
   const label = (id, substitutions) => chrome.i18n.getMessage(id, substitutions);

@@ -259,6 +259,7 @@
     if (settings.enabled === value) return true;
     player?.finish(true, false);
     settings.enabled = value;
+    if (value) player?.resume();
     reportStatus(value ? label("preparingDots") : "");
     if (value) connect();
     else disconnect();

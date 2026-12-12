@@ -221,7 +221,7 @@ def wav_duration(path_or_bytes: Path | bytes) -> float:
 
 def store_synthesis(video_id: str, text: str, wav: bytes) -> tuple[str, float]:
     """Guarda el WAV de un texto editado y devuelve (audio_url, duración); mismo texto, mismo fichero."""
-    key = hashlib.sha256(f"{text}|{config.settings.aina_tts_voice}".encode()).hexdigest()[:12]
+    key = hashlib.sha256(f"{text}|{config.settings.aina_tts_voice}|{config.TTS_TARGET_LUFS}".encode()).hexdigest()[:12]
     name = f"ed-{key}.wav"
     folder = paths.studio_dir(video_id)
     folder.mkdir(parents=True, exist_ok=True)

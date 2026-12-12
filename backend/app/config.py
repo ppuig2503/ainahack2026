@@ -172,6 +172,9 @@ TTS_MAX_SPEED: float = 1.5
 TTS_SPEED_STEP: float = 0.05
 TTS_SILENCE_DB: float = -40.0
 TTS_SILENCE_PAD_MS: int = 50
+# Sonoridad objetivo de cada descripción sintetizada (LUFS) y techo de pico (dBFS); entran en la clave de caché.
+TTS_TARGET_LUFS: float = -16.0
+TTS_TRUE_PEAK_DB: float = -1.5
 # Confianza mínima (0-1) de un personaje de la ficha para entrar en los prompts.
 CONTEXT_MIN_CONFIDENCE: float = 0.6
 

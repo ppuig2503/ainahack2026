@@ -293,7 +293,7 @@ test("A3 · axe sin infracciones graves en popup y capa", async ({ page, browser
 test("A2 · la descripción sigue el volumen del vídeo, calla si está silenciado y la atenuación no la cambia", async ({ page }) => {
   await waitReady(page);
   const gain = () => page.evaluate(() =>
-    document.querySelector("#descriu-extension").shadowRoot.querySelector("audio").volume);
+    document.querySelector("#descriu-extension").shadowRoot.querySelector("audio").dataset.gain).then(Number);
   await page.locator("video").evaluate(v => { v.volume = 0.4; });
   await expect.poll(gain).toBeCloseTo(0.4, 3);
   await page.locator("video").evaluate(v => { v.muted = true; });
@@ -306,6 +306,31 @@ test("A2 · la descripción sigue el volumen del vídeo, calla si está silencia
   expect(await gain()).toBeCloseTo(0.4, 3);
   await expect.poll(() => page.locator("video").evaluate(v => v.volume)).toBeCloseTo(0.4, 3);
   expect(await gain()).toBeCloseTo(0.4, 3);
+});
+
+test("A2 · en YouTube la descripción sigue el control del reproductor, no el volumen normalizado del vídeo", async ({ page }) => {
+  await waitReady(page);
+  const gain = () => page.evaluate(() =>
+    document.querySelector("#descriu-extension").shadowRoot.querySelector("audio").dataset.gain).then(Number);
+  // Simula el control de volumen de YouTube: 40 % en pantalla, pero el <video> normalizado al 20 %.
+  await page.evaluate(() => {
+    const panel = document.createElement("div");
+    panel.className = "ytp-volume-panel";
+    panel.setAttribute("aria-valuenow", "40");
+    document.body.append(panel);
+  });
+  await page.locator("video").evaluate(v => { v.volume = 0.2; });
+  await expect.poll(gain).toBeCloseTo(0.4, 3);
+  await page.evaluate(() => document.querySelector(".ytp-volume-panel").setAttribute("aria-valuenow", "70"));
+  await expect.poll(gain).toBeCloseTo(0.7, 3);
+  await page.locator("video").evaluate(v => { v.muted = true; });
+  await expect.poll(gain).toBe(0);
+  await page.locator("video").evaluate(v => { v.muted = false; });
+  await expect.poll(gain).toBeCloseTo(0.7, 3);
+  await seek(page, 1.7);
+  await play(page);
+  await expect.poll(() => page.locator("video").evaluate(v => v.volume)).toBeCloseTo(0.05, 3);
+  expect(await gain()).toBeCloseTo(0.7, 3);
 });
 
 test.describe("Servidor configurable", () => {

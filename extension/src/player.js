@@ -15,11 +15,13 @@ class DescriptionPlayer {
     // Volumen que eligió la persona (no el que la extensión baja para atenuar). La descripción
     // suena a ese nivel; si el vídeo está silenciado, no suena.
     this.userVolume = video.volume;
+    this.initAudioGraph();
+    this.userLevel = this.readLevel();
     this.applyGain();
     this.volumeChange = () => {
-      this.applyGain();
-      if (Math.abs(video.volume - this.written) < 0.0001) return;
+      if (Math.abs(video.volume - this.written) < 0.0001) { this.applyGain(); return; }
       this.userVolume = video.volume;
+      this.userLevel = this.readLevel();
       this.applyGain();
       this.stopRamp();
       if (this.active?.duck) {
@@ -30,8 +32,47 @@ class DescriptionPlayer {
     video.addEventListener("volumechange", this.volumeChange);
   }
 
+  // La descripción pasa por Web Audio (MediaElementSource -> GainNode) para poder superar 1.
+  initAudioGraph() {
+    try {
+      const ctx = new AudioContext();
+      this.gainNode = ctx.createGain();
+      ctx.createMediaElementSource(this.audio).connect(this.gainNode).connect(ctx.destination);
+      this.ctx = ctx;
+    } catch {
+      this.ctx = this.gainNode = null;
+    }
+  }
+
+  // Hay que reanudar el contexto tras un gesto de la persona (política de autoplay).
+  resume() {
+    if (this.ctx?.state === "suspended") this.ctx.resume().catch(() => {});
+  }
+
+  // Volumen que ve la persona: en YouTube, el control del reproductor (el del <video> lo normaliza
+  // YouTube y suele ser mucho menor); en otros sitios, el del vídeo.
+  readLevel() {
+    const slider = document.querySelector(".ytp-volume-panel[aria-valuenow]");
+    if (slider && slider !== this.slider) {
+      this.sliderObserver?.disconnect();
+      this.slider = slider;
+      this.sliderObserver = new MutationObserver(() => this.volumeChange?.());
+      this.sliderObserver.observe(slider, { attributes: true, attributeFilter: ["aria-valuenow"] });
+    }
+    const percent = Number(slider?.getAttribute("aria-valuenow"));
+    return slider && Number.isFinite(percent) ? Math.min(1, Math.max(0, percent / 100)) : this.video.volume;
+  }
+
   applyGain() {
-    this.audio.volume = this.video.muted ? 0 : this.userVolume;
+    const level = this.video.muted ? 0 : this.userLevel;
+    const gain = level * (this.settings.adBoost ?? Descriu.defaults.adBoost);
+    this.audio.dataset.gain = String(gain);
+    if (this.gainNode) {
+      this.audio.volume = 1;
+      this.gainNode.gain.value = gain;
+    } else {
+      this.audio.volume = Math.min(1, gain);
+    }
   }
 
   setVolume(value) {
@@ -145,6 +186,7 @@ class DescriptionPlayer {
     }
     if (audio.src !== segment.url) audio.src = segment.url;
     else if (audio.currentTime !== 0) audio.currentTime = 0;
+    this.resume();
     this.applyGain();
     audio.playbackRate = pause ? 1 : video.playbackRate;
     audio.play().catch(() => {
@@ -183,6 +225,8 @@ class DescriptionPlayer {
     this.finish(false, false);
     this.stopRamp();
     this.video.removeEventListener("volumechange", this.volumeChange);
+    this.sliderObserver?.disconnect();
+    this.ctx?.close().catch(() => {});
     this.audio.onended = this.audio.onerror = null;
     this.audio.removeAttribute("src");
     this.audio.load();

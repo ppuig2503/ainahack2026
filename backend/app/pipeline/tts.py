@@ -29,6 +29,7 @@ from backend.app.config import (
     WORDS_PER_SECOND,
 )
 from backend.app.pipeline import write
+from backend.app.pipeline.loudness import normalize_wav
 
 # Tolerancia para errores de coma flotante al comparar duraciones.
 EPSILON = 1e-6
@@ -79,8 +80,8 @@ def trim_silence(data: bytes, threshold_db: float = TTS_SILENCE_DB,
 
 
 def _synth(text: str, speed: float) -> tuple[bytes, float]:
-    audio = trim_silence(aina.tts(numbers_to_words(text), speed=speed,
-                                  response_format="wav"))
+    audio = normalize_wav(trim_silence(aina.tts(numbers_to_words(text), speed=speed,
+                                                response_format="wav")))
     return audio, wav_duration(audio)
 
 

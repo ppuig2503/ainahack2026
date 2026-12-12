@@ -74,7 +74,9 @@ def speak(text: str, max_seconds: float | None, network: bool = True) -> AudioRe
         try:
             from ..clients import aina
 
-            audio = aina.tts(text)
+            from .loudness import normalize_wav
+
+            audio = normalize_wav(aina.tts(text))
             return AudioResult(audio, wav_duration(audio), 1.0, text)
         except Exception as exc:  # noqa: BLE001 - el stub nunca debe tumbar el pipeline
             log.warning("speak (stub): Matxa falló, se usa silencio: %s", exc)
