@@ -88,5 +88,14 @@
   },
   "visibleText": {
     "message": "Text de l’audiodescripció"
+  },
+  "wait": {
+    "message": "Atura el vídeo fins que les descripcions estiguin a punt"
+  },
+  "waiting": {
+    "message": "Esperant les descripcions. El vídeo continuarà sol."
+  },
+  "resuming": {
+    "message": "Descripcions a punt. Continua el vídeo."
   }
 }

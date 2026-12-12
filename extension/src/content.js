@@ -18,7 +18,11 @@
   const audio = root.querySelector("audio");
   const caption = root.querySelector("p");
   const announced = new Map();
-  let player, video, id, port, retry, events, tick, ranges = [];
+  let player, video, id, source, port, retry, events, tick, ranges = [];
+  // Espera: si la posición llega a un tramo sin descripciones preparadas, el vídeo se pausa y
+  // continúa solo cuando hay WAIT_AHEAD s listos por delante (o hasta el final).
+  const WAIT_AHEAD = 10;
+  let waiting = false, resuming = false, override = false, complete = false, live_ = false, duration = 0;
   let announcementTimer;
 
   function announce(text, automatic = false) {
@@ -29,6 +33,37 @@
     else {
       live.textContent = "";
       announcementTimer = setTimeout(() => { live.textContent = text; }, 25);
+    }
+  }
+
+  function coverage() {
+    const t = video.currentTime;
+    const r = ranges.find(([a, b]) => a <= t + 0.05 && t < b);
+    return r ? { ahead: r[1] - t, end: duration > 0 && r[1] >= duration - 0.5 } : { ahead: 0, end: false };
+  }
+
+  function release() {
+    if (!waiting) return;
+    waiting = false;
+    if (video?.paused) {
+      resuming = true;
+      announce(label("resuming"));
+      video.play().catch(() => {}).finally(() => { resuming = false; });
+    }
+  }
+
+  function buffer() {
+    if (!player) return;
+    if (!settings.enabled || !settings.wait || !live_ || complete || player.inAd()) return release();
+    const c = coverage();
+    if (waiting) {
+      if (c.ahead >= WAIT_AHEAD || c.end) release();
+    } else if (!video.paused && !override && !video.seeking && c.ahead < 0.5 && !c.end) {
+      waiting = true;
+      player.finish(false, false);
+      player.ownPause = true;
+      video.pause();
+      announce(label("waiting"), true);
     }
   }
 
@@ -43,9 +78,14 @@
     current.onMessage.addListener(m => {
       if (port !== current) return;
       switch (m.type) {
+        case "ready":
+          duration = m.duration;
+          live_ = true;
+          buffer();
+          break;
         case "requestHello":
           for (const s of player.segments.values()) s.pending = false;
-          current.postMessage({ type: "hello", protocol: 1, video: { source: "youtube", id },
+          current.postMessage({ type: "hello", protocol: 1, video: { source, id },
                                 position: video.currentTime, playing: !video.paused, rate: video.playbackRate });
           break;
         case "segment":
@@ -58,13 +98,27 @@
           break;
         case "status":
           ranges = m.ready_ranges;
+          if (m.state === "complete") complete = true;
           announce(m.message, true);
+          buffer();
           break;
-        case "complete": announce(label("ready"), true); break;
-        case "reconnecting": announce(label("retry"), true); break;
+        case "complete":
+          complete = true;
+          announce(label("ready"), true);
+          buffer();
+          break;
+        case "reconnecting":
+          live_ = false;
+          buffer();
+          announce(label("retry"), true);
+          break;
         case "error":
           announce(m.message, true);
-          if (!m.retryable) disconnect();
+          if (!m.retryable) {
+            live_ = false;
+            buffer();
+            disconnect();
+          }
           break;
       }
     });
@@ -72,14 +126,19 @@
       void chrome.runtime.lastError;
       if (port !== current) return;
       port = null;
+      live_ = false;
+      buffer();
       announce(label("retry"), true);
       retry = setTimeout(connect, 1000);
     });
+    live_ = true;
     current.postMessage({ type: "open", backend: settings.backend });
   }
 
   function disconnect() {
     clearTimeout(retry);
+    live_ = false;
+    release();
     const old = port;
     port = null;
     if (old) {
@@ -93,30 +152,51 @@
     clearInterval(tick);
     events?.abort();
     player?.destroy();
-    player = video = id = null;
+    player = video = id = source = null;
     ranges = [];
+    waiting = override = complete = live_ = false;
+    duration = 0;
     announced.clear();
     host.remove();
   }
 
   function sync() {
     const url = new URL(location.href);
-    const nextId = url.pathname === "/watch" && url.searchParams.get("v");
+    // En YouTube, ?v=<id de 11 caracteres>. En la página de prueba, ?local=<id> usa un vídeo de data/videos/.
+    const local = location.hostname !== "www.youtube.com" && url.searchParams.get("local");
+    const nextSource = local ? "local" : "youtube";
+    const nextId = url.pathname === "/watch" && (local || url.searchParams.get("v"));
     const nextVideo = document.querySelector("#movie_player video.html5-main-video, #movie_player video") ||
                       document.querySelector("video");
-    if (video === nextVideo && id === nextId) return;
+    if (video === nextVideo && id === nextId && source === nextSource) return;
     if (player) detach();
-    if (!/^[\w-]{11}$/.test(nextId || "") || !nextVideo) return;
+    const valid = nextSource === "local" ? /^[\w.-]{1,64}$/.test(nextId) && !nextId.includes("..")
+                                         : /^[\w-]{11}$/.test(nextId || "");
+    if (!valid || !nextVideo) return;
     id = nextId;
+    source = nextSource;
     video = nextVideo;
     document.documentElement.append(host);
     live.textContent = "";
     player = new DescriptionPlayer(video, audio, caption, settings, announce);
     events = new AbortController();
     const on = (name, fn) => video.addEventListener(name, fn, { signal: events.signal });
-    on("seeking", () => player.finish(false, false));
-    on("seeked", () => sendPosition("seek"));
+    on("seeking", () => {
+      player.finish(false, false);
+      player.rewind();
+    });
+    on("seeked", () => {
+      override = false;
+      sendPosition("seek");
+      buffer();
+    });
+    on("timeupdate", buffer);
     on("play", () => {
+      if (waiting && !resuming) {
+        // El usuario quiere seguir sin esperar: se respeta hasta el próximo salto.
+        waiting = false;
+        override = true;
+      }
       if (player.active?.pause) player.finish(false, false);
       sendPosition("play");
     });
@@ -183,6 +263,7 @@
       announce(label(settings.enabled ? "on" : "off"));
     }
     if (changes.mode) announce(label(settings.mode));
+    if (changes.wait || changes.enabled) buffer();
     audio.volume = settings.volume / 100;
     if (player.active && changes.showText) caption.textContent = settings.showText ? player.active.segment.text.ca : "";
     if (player.active && !player.active.pause && changes.duckLevel && settings.output !== "reader") {

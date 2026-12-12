@@ -6,6 +6,6 @@ module.exports = defineConfig({
   testDir: "./tests", workers: 1, timeout: 45000,
   webServer: {
     command: '"' + python + '" mock/mock_server.py --page',
-    url: "http://127.0.0.1:8765/watch", reuseExistingServer: false
+    url: "http://127.0.0.1:8766/watch", reuseExistingServer: false
   }
 });

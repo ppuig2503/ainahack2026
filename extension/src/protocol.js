@@ -2,7 +2,7 @@
 const Descriu = (() => {
   const defaults = Object.freeze({
     enabled: true, mode: "duck", output: "voice", volume: 100, duckLevel: 25,
-    backend: "http://localhost:8000", showText: false
+    backend: "http://localhost:8000", showText: false, wait: true
   });
   const label = (id, substitutions) => chrome.i18n.getMessage(id, substitutions);
   function backendURL(value) {
