@@ -15,7 +15,7 @@ from backend.app.pipeline import story as st
 from backend.app.pipeline.events import Event
 from backend.app.pipeline.gaps import Gap
 from backend.app.pipeline.ingest import IngestResult, Shot
-from backend.app.pipeline.opening import with_setting
+from backend.app.pipeline.opening import build_opening_draft, with_setting
 from backend.app.pipeline.scheduler_ad import Slot, schedule
 from backend.app.pipeline.vision import VisionResult
 from tests.test_events import ING, WINDOW, gap, make_steps, run
@@ -25,8 +25,8 @@ BLOCK = (0.0, 60.0)
 
 
 def raw(**over):
-    data = {"summary": "Dos persones sopen.", "setting": {"place": "dining room", "time": "evening",
-            "people": ["man in suit", " "], "at_start": "a set table"},
+    data = {"summary": "Dos persones sopen.", "setting": {"place": "dining room", "time_of_day": "evening", "people_count": 2,
+            "people": ["man in suit", " "], "story_elements_at_start": ["a set table"]},
             "key_moments": [{"t": 40, "description": "He lights candles", "why_it_matters": "x"},
                             {"t": 10, "description": "Both come out dressed up", "why_it_matters": "y"},
                             {"t": 99, "description": "outside", "why_it_matters": ""},
@@ -156,20 +156,57 @@ def test_key_moment_takes_slot_before_window_event(tmp_path):
 
 # --- apertura -----------------------------------------------------------------------------
 
+SETTING = st.Setting("Un espai ampli", "de dia", ("l'home alt amb jersei blau", "l'home baix amb camisa grisa"),
+                     ("una taula parada", "un arbre decorat"), 2)
+
+
 def test_opening_uses_story_setting():
-    story = st.Story((st.StoryBlock(0.0, 60.0, "s", st.Setting("dining room", "evening", ("two men",), "a set table")),))
+    story = st.Story((st.StoryBlock(0.0, 60.0, "s", SETTING),))
     vis = with_setting(VisionResult(description="A table."), story)
-    assert "dining room, evening" in vis.description and "two men" in vis.description and "a set table" in vis.description
-    assert vis.place == "dining room" and vis.people == ["two men"] and vis.description.endswith("A table.")
+    assert "Un espai ampli, de dia" in vis.description and "una taula parada" in vis.description
+    assert vis.place == "Un espai ampli" and vis.people == list(SETTING.people) and vis.description.endswith("A table.")
     plain = VisionResult(description="A table.")
     assert with_setting(plain, None) is plain
     later = st.Story((st.StoryBlock(60.0, 120.0, "s", st.Setting("x")),))
     assert with_setting(plain, later) is plain  # el bloque no empieza en 0
 
 
+def test_opening_draft_is_place_people_elements_within_budget():
+    d = build_opening_draft(SETTING, 40)
+    assert d == ("Un espai ampli, de dia. Dos homes: l'home alt amb jersei blau i l'home baix amb camisa grisa. "
+                 "Una taula parada i un arbre decorat.")
+    short = build_opening_draft(SETTING, 20)
+    assert len(short.split()) <= 20 and short.startswith("Un espai ampli, de dia. Dos homes")
+    assert build_opening_draft(SETTING, 8) == "Un espai ampli, de dia. Dos homes."
+    assert build_opening_draft(SETTING, 5) == "Un espai ampli, de dia."
+
+
+def test_opening_draft_counts_words_and_crowds():
+    mixed = st.Setting("Una aula", "", ("la dona rossa", "l'home calb"), (), 2)
+    assert build_opening_draft(mixed, 20) == "Una aula. Dues persones: la dona rossa i l'home calb."
+    crowd = st.Setting("Una aula", "", ("el professor calb",), (), 25)
+    assert build_opening_draft(crowd, 20) == "Una aula. Molta gent, entre elles el professor calb."
+    assert build_opening_draft(st.Setting("Una plaça"), 20) == "Una plaça."
+
+
+def test_opening_text_uses_draft_and_falls_back_when_polish_is_not_faithful(monkeypatch):
+    from backend.app.pipeline import write as w
+    story = st.Story((st.StoryBlock(0.0, 60.0, "s", SETTING),))
+    vis = with_setting(VisionResult(description="x"), story)
+    dec = orch.opening_decision().model_copy(update={"cast": list(SETTING.people)})
+    monkeypatch.setattr(w.aina, "chat", lambda *a, **k: "Una sala. Tres nens.")
+    monkeypatch.setattr("backend.app.pipeline.factcheck.is_grounded", lambda *a: False)
+    out = w.write(vis, dec, 20)
+    assert out == build_opening_draft(SETTING, 20)
+    monkeypatch.setattr("backend.app.pipeline.factcheck.is_grounded", lambda *a: True)
+    assert w.write(vis, dec, 20) == "Una sala. Tres nens."
+    monkeypatch.setattr(w.aina, "chat", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("down")))
+    assert w.write(vis, dec, 20) == build_opening_draft(SETTING, 20)
+
+
 def test_opening_in_process_gaps_receives_setting(tmp_path):
     seen = []
-    story = st.Story((st.StoryBlock(0.0, 60.0, "s", st.Setting("harbour", "dawn", ("two sailors",), "")),))
+    story = st.Story((st.StoryBlock(0.0, 60.0, "s", st.Setting("harbour", "dawn", ("two sailors",), (), 2)),))
     steps = make_steps({})
     inner = steps.write
     steps.write = lambda vis, dec, budget: (seen.append(vis.description) or inner(vis, dec, budget))

@@ -348,6 +348,38 @@ def fit_opening(scene: str, cast: list[str], budget_words: int) -> str:
     return cut
 
 
+def _fit_draft(draft: str, budget_words: int) -> str:
+    """El borrador determinista recortado por frases enteras al presupuesto (como mínimo, la primera)."""
+    if count_words(draft) <= budget_words:
+        return draft
+    return first_sentences_within(draft, budget_words) or " ".join(draft.split()[:budget_words])
+
+
+def _polish_opening(draft: str, budget_words: int, cast: list[str]) -> str:
+    """ALIA solo pule el borrador (sin añadir ni quitar hechos); si no cabe o el fact check contra el
+    borrador (la ambientación de la historia) falla, se queda el borrador."""
+    from backend.app.pipeline.factcheck import is_grounded
+
+    try:
+        polished = clean(aina.chat(
+            [{"role": "system", "content": SYSTEM_PROMPT},
+             {"role": "user", "content": (
+                 "Revisa aquesta obertura d'una audiodescripció perquè soni natural en català, SENSE afegir "
+                 "ni treure cap fet, nombre ni etiqueta de persona (mantén les etiquetes tal qual). "
+                 f"Màxim {budget_words} paraules, mateixes frases curtes. Respon només amb el text.\n\n{draft}")}],
+            temperature=0.0, max_tokens=WRITE_MAX_TOKENS))
+        ok = (polished and count_words(polished) <= budget_words
+              and is_grounded(VisionResult(description=draft), polished, cast))
+    except Exception as exc:  # noqa: BLE001
+        log.warning("write: el polit de l'obertura ha fallat (%s); es manté l'esborrany", exc)
+        return draft
+    return polished if ok else draft
+
+
+def _write_opening_from_setting(vision: VisionResult, decision: Decision, budget_words: int) -> str:
+    return _polish_opening(_fit_draft(vision.opening_draft, budget_words), budget_words, decision.cast)
+
+
 def _write_opening(vision: VisionResult, decision: Decision, budget_words: int) -> str:
     """Apertura: lugar + personas (+ texto en pantalla literal si cabe; si no, solo el texto)."""
     literal = ""
@@ -356,6 +388,8 @@ def _write_opening(vision: VisionResult, decision: Decision, budget_words: int) 
         budget_words -= count_words(literal)
         if budget_words < OPENING_MIN_SCENE_WORDS:
             return literal
+    if vision.opening_draft.strip():
+        return f"{_write_opening_from_setting(vision, decision, budget_words)} {literal}".strip()
     scene = _opening_scene(vision, decision, budget_words)
     if not _opening_ok(scene):
         log.info("write: apertura curta (%r); es reintenta amb un prompt més estricte", scene)

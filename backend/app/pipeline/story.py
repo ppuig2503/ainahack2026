@@ -21,7 +21,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ..config import (KEY_DEDUPE_SECONDS, KEY_MERGE_SECONDS, KEY_OPENING_SECONDS, STORY_BLOCK_SECONDS, STORY_KEY_IMPORTANCE,
+from ..config import (CAST_MAX, KEY_DEDUPE_SECONDS, KEY_MERGE_SECONDS, KEY_OPENING_SECONDS, STORY_BLOCK_SECONDS, STORY_KEY_IMPORTANCE,
                       STORY_KEY_MOMENTS_MAX, STORY_MAX_SECONDS, STORY_VIDEO_MAX_MB)
 from .dialogue import DialogueLine, dialogue_regions, regions_in_windows, transcribe_cached
 from .events import Event, format_dialogue
@@ -30,7 +30,7 @@ from .vision import AD_PRINCIPLES
 
 log = logging.getLogger("descriu.pipeline")
 
-STORY_VERSION = 2
+STORY_VERSION = 3
 KINDS = ("start", "result", "state")
 DEFAULT_KIND = "state"
 MARGIN = 1.0  # s; tolerancia al validar que `t` cae dentro del bloque
@@ -40,12 +40,14 @@ STORY_SCHEMA = {
     "type": "object",
     "properties": {
         "summary": {"type": "string"},
+        "cast": {"type": "array", "items": {"type": "string"}},
         "setting": {"type": "object", "properties": {
             "place": {"type": "string"},
-            "time": {"type": "string"},
+            "time_of_day": {"type": "string"},
+            "people_count": {"type": "integer"},
             "people": {"type": "array", "items": {"type": "string"}},
-            "at_start": {"type": "string"},
-        }, "required": ["place", "time", "people", "at_start"]},
+            "story_elements_at_start": {"type": "array", "items": {"type": "string"}},
+        }, "required": ["place", "time_of_day", "people_count", "people", "story_elements_at_start"]},
         "key_moments": {"type": "array", "items": {
             "type": "object",
             "properties": {"t": {"type": "number"}, "description": {"type": "string"},
@@ -54,7 +56,7 @@ STORY_SCHEMA = {
             "required": ["t", "description", "why_it_matters", "kind"],
         }},
     },
-    "required": ["summary", "setting", "key_moments"],
+    "required": ["summary", "cast", "setting", "key_moments"],
 }
 
 
@@ -69,9 +71,10 @@ class KeyMoment:
 @dataclass(frozen=True)
 class Setting:
     place: str = ""
-    time: str = ""
-    people: tuple[str, ...] = ()
-    at_start: str = ""  # lo visible al empezar que importa para la historia (sin avanzar nada)
+    time_of_day: str = ""
+    people: tuple[str, ...] = ()  # etiquetas de aspecto estables (en catalán) de las personas del principio
+    elements: tuple[str, ...] = ()  # lo visible al empezar que importa para la historia (sin avanzar nada)
+    people_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -81,18 +84,20 @@ class StoryBlock:
     summary: str
     setting: Setting = field(default_factory=Setting)
     moments: tuple[KeyMoment, ...] = ()
+    cast: tuple[str, ...] = ()  # etiquetas estables (catalán) de las personas que importan en el bloque
 
     def to_dict(self) -> dict[str, Any]:
         return {"start": self.start, "end": self.end, "summary": self.summary, "setting": asdict(self.setting),
-                "moments": [asdict(m) for m in self.moments]}
+                "moments": [asdict(m) for m in self.moments], "cast": list(self.cast)}
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "StoryBlock":
         s = d.get("setting") or {}
-        setting = Setting(s.get("place", ""), s.get("time", ""), tuple(s.get("people", ())), s.get("at_start", ""))
+        setting = Setting(s.get("place", ""), s.get("time_of_day", ""), tuple(s.get("people", ())),
+                          tuple(s.get("elements", ())), int(s.get("people_count", 0)))
         moments = tuple(KeyMoment(float(m["t"]), m["description"], m.get("why_it_matters", ""), m.get("kind", DEFAULT_KIND))
                         for m in d.get("moments", ()))
-        return cls(float(d["start"]), float(d["end"]), d["summary"], setting, moments)
+        return cls(float(d["start"]), float(d["end"]), d["summary"], setting, moments, tuple(d.get("cast", ())))
 
 
 @dataclass(frozen=True)
@@ -106,6 +111,11 @@ class Story:
         return " ".join(b.summary for b in self.blocks if b.summary)
 
     @property
+    def cast(self) -> list[str]:
+        """Reparto global: etiquetas de todos los bloques sin repetir, como mucho CAST_MAX."""
+        return merge_cast_labels([c for b in self.blocks for c in b.cast])
+
+    @property
     def setting(self) -> Setting | None:
         """Ambientación del principio del vídeo (solo si el primer bloque empieza en 0)."""
         return self.blocks[0].setting if self.blocks and self.blocks[0].start <= 0 else None
@@ -115,6 +125,14 @@ class Story:
         return [Event(m.t, m.description, importance=STORY_KEY_IMPORTANCE, key=True)
                 for b in self.blocks for m in b.moments
                 if span[0] <= m.t < span[1] and m.t >= KEY_OPENING_SECONDS]
+
+
+def merge_cast_labels(labels: list[str]) -> list[str]:
+    """Etiquetas sin repetir (sin distinguir mayúsculas), en orden y como mucho CAST_MAX."""
+    seen: dict[str, str] = {}
+    for label in labels:
+        seen.setdefault(" ".join(label.casefold().split()), label)
+    return list(seen.values())[:CAST_MAX]
 
 
 def dedupe_against_key(events: list[Event], key: list[Event], seconds: float = KEY_DEDUPE_SECONDS) -> list[Event]:
@@ -138,7 +156,8 @@ def blocks_needed(duration: float, span: Block) -> list[Block]:
     return blocks[:last + 1]
 
 
-def build_story_prompt(block: Block, dialogue: str = "", prev_summary: str = "") -> str:
+def build_story_prompt(block: Block, dialogue: str = "", prev_summary: str = "",
+                       prev_cast: tuple[str, ...] | list[str] = ()) -> str:
     """Prompt en inglés: la pregunta del ciego, principios generales y JSON estricto."""
     lines = [
         "You are an audio-description consultant for blind and low-vision viewers.",
@@ -149,14 +168,24 @@ def build_story_prompt(block: Block, dialogue: str = "", prev_summary: str = "")
     ]
     if prev_summary.strip():
         lines.append("Summary of the part of the video before this clip: " + prev_summary.strip())
+    if prev_cast:
+        lines.append("Cast already established (reuse these labels exactly for the same people): "
+                     + "; ".join(prev_cast))
     if dialogue.strip():
         lines.append("Everything said in the clip (it has no sound), with absolute times m:ss:\n" + dialogue.strip())
     lines.append(
-        "Answer as JSON with: \"summary\" = two sentences with the story of this clip; \"setting\" ="
-        " {\"place\" = where it takes place, \"time\" = time of day or period if visible else empty,"
-        " \"people\" = short appearance labels (clothes, hair, age) of the people present, \"at_start\" ="
-        " the visible elements at the very start that matter to follow the story (objects, decoration,"
-        " atmosphere), WITHOUT revealing anything that happens later}; \"key_moments\" = between 3 and"
+        "Answer as JSON with: \"summary\" = two sentences with the story of this clip; \"cast\" = the people"
+        f" who matter in this clip (at most {CAST_MAX}), each with a stable short label IN CATALAN that identifies"
+        " them for the whole video: article + noun + one or two distinguishing visible traits, at most 7 words,"
+        " e.g. \"l'home alt amb jersei blau\" or \"la dona de les ulleres\"; labels of different people must differ"
+        " already in their first words, and each person always keeps the same label; \"setting\" ="
+        " the situation at the very start, all text values in CATALAN: {\"place\" = where it takes place as a"
+        " short noun phrase with its article, \"time_of_day\" = e.g. \"de dia\" or \"de nit\" if visible else"
+        " empty, \"people_count\" = how many people are visible at the start, \"people\" = the stable short"
+        " appearance labels of those people, copied EXACTLY from \"cast\", \"story_elements_at_start\" ="
+        " short noun phrases for the visible things at the very start that matter to follow the story (objects,"
+        " decoration, how things are laid out), WITHOUT revealing anything that happens later}; \"key_moments\" ="
+        " between 3 and"
         f" {STORY_KEY_MOMENTS_MAX} items in time order, each {{\"t\" = seconds FROM THE START OF THE CLIP"
         " when the moment is visible, \"description\" = one factual sentence in English, present tense,"
         " describing the RESULT that can be seen, \"why_it_matters\" = why a blind viewer needs it, \"kind\" ="
@@ -171,6 +200,17 @@ def build_story_prompt(block: Block, dialogue: str = "", prev_summary: str = "")
 
 def _text(value: Any) -> str:
     return " ".join(str(value or "").split())
+
+
+def _texts(values: Any) -> tuple[str, ...]:
+    return tuple(t for t in (_text(v) for v in (values if isinstance(values, list) else [])) if t)
+
+
+def _count(value: Any) -> int:
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError):
+        return 0
 
 
 def _clean_moment(raw: Any, duration: float, offset: float) -> KeyMoment | None:
@@ -210,21 +250,23 @@ def parse_story(raw: str, block: Block) -> StoryBlock:
     if not isinstance(data, dict) or not _text(data.get("summary")):
         raise ValueError(f"Respuesta de historia sin resumen: {raw[:300]!r}")
     s = data.get("setting") if isinstance(data.get("setting"), dict) else {}
-    setting = Setting(_text(s.get("place")), _text(s.get("time")),
-                      tuple(_text(p) for p in (s.get("people") or []) if _text(p)), _text(s.get("at_start")))
+    setting = Setting(_text(s.get("place")), _text(s.get("time_of_day")),
+                      _texts(s.get("people")), _texts(s.get("story_elements_at_start")), _count(s.get("people_count")))
     items = data.get("key_moments") if isinstance(data.get("key_moments"), list) else []
     moments = [m for m in (_clean_moment(i, block[1] - block[0], block[0]) for i in items) if m is not None]
     return StoryBlock(block[0], block[1], _text(data["summary"]), setting,
-                      tuple(merge_starts(moments)[:STORY_KEY_MOMENTS_MAX]))
+                      tuple(merge_starts(moments)[:STORY_KEY_MOMENTS_MAX]),
+                      tuple(merge_cast_labels(list(_texts(data.get("cast"))))))
 
 
-def describe_story(video: Path, block: Block, dialogue: str, prev_summary: str, work_dir: Path) -> StoryBlock:
+def describe_story(video: Path, block: Block, dialogue: str, prev_summary: str, work_dir: Path,
+                   prev_cast: tuple[str, ...] = ()) -> StoryBlock:
     """Paso real: clip 360p sin audio del bloque + transcripción a Gemini."""
     from ..clients.gemini import describe_video
     from .events_video import window_clip
 
     clip = window_clip(Path(video), block, work_dir / "clips", max_mb=STORY_VIDEO_MAX_MB)
-    raw = describe_video(clip.read_bytes(), build_story_prompt(block, dialogue, prev_summary),
+    raw = describe_video(clip.read_bytes(), build_story_prompt(block, dialogue, prev_summary, prev_cast),
                          response_schema=STORY_SCHEMA)
     return parse_story(raw, block)
 
@@ -290,8 +332,10 @@ async def get_story(ing: Any, steps: Any, speech: list[Block] | None, span: Bloc
                 try:
                     dialogue = await _block_dialogue(ing, steps, speech, block, out_dir, sem)
                     prev = done[-1].summary if done else ""
+                    extra = (tuple(Story(tuple(done)).cast),) if done and Story(tuple(done)).cast else ()
                     async with sem:
-                        cached = await _call("story", steps.story, ing.video_path, block, dialogue, prev, out_dir)
+                        cached = await _call("story", steps.story, ing.video_path, block, dialogue, prev, out_dir,
+                                             *extra)
                 except Exception as exc:  # noqa: BLE001
                     log.warning("story falló en el bloque %.1f-%.1f s: %s; se sigue sin historia", *block, exc)
                     return None

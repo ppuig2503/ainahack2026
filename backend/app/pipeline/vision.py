@@ -37,6 +37,7 @@ class VisionResult(BaseModel):
     on_screen_text: str = ""
     place: str = ""  # lugar en inglés, frase corta
     people: list[str] = []  # etiquetas de aspecto de las personas relevantes del fotograma actual
+    opening_draft: str = ""  # apertura determinista en catalán (de la ambientación de la historia), si la hay
 
 
 def _opening_frame_times(gap: Gap) -> list[float]:
