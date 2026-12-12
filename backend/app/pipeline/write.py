@@ -397,8 +397,9 @@ def shorten(text: str, budget_words: int) -> str:
         {"role": "user", "content": (
             f"Aquesta audiodescripció té {count_words(text)} paraules i el màxim "
             f"és exactament {budget_words}. Escurça-la: elimina els detalls "
-            "secundaris (adjectius, llocs) i conserva subjecte i acció. No afegeixis "
-            f"res nou. Respon només amb la frase.\n\n{text}"
+            "secundaris (adjectius, llocs) i conserva subjecte i acció. Conserva sencers els noms "
+            "de persona i l'etiqueta de cada persona (mai «l'home», «la dona», «un home» o «una dona» tot sols). "
+            f"No afegeixis res nou. Respon només amb la frase.\n\n{text}"
         )},
     ]
     raw = aina.chat(messages, temperature=0.1, max_tokens=WRITE_MAX_TOKENS)

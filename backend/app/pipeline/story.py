@@ -34,8 +34,8 @@ from .vision import AD_PRINCIPLES
 
 log = logging.getLogger("descriu.pipeline")
 
-STORY_VERSION = 5
-STORY_VERSION_V4 = 6  # ENGINE_V4: regla de estilo de "text_ca" (frase simple, acción, lugar solo si cambia)
+STORY_VERSION = 6
+STORY_VERSION_V4 = 7  # ENGINE_V4: regla de estilo de "text_ca" (frase simple, acción, lugar solo si cambia)
 V4_TEXT_CA_RULE = ("Write each \"text_ca\" as one simple Catalan subject-verb-object sentence in present tense,"
                    " focused on the visible action or reaction; mention the place only when the scene changes.")
 
@@ -145,7 +145,7 @@ class Story:
     def names(self) -> list[tuple[str, str, str]]:
         """Nombres seguros de todos los bloques: sin repetir y sin los que chocan (un nombre con dos
         etiquetas o una etiqueta con dos nombres se descartan)."""
-        return drop_conflicting_names([n for b in self.blocks for n in b.names])
+        return merge_block_names([list(b.names) for b in self.blocks])
 
     @property
     def setting(self) -> Setting | None:
@@ -175,6 +175,21 @@ def drop_conflicting_names(names: list[tuple[str, str, str]]) -> list[tuple[str,
         by_label.setdefault(label, set()).add(name)
         by_name.setdefault(name, set()).add(label)
     return [v for (label, name), v in unique.items() if len(by_label[label]) == 1 and len(by_name[name]) == 1]
+
+
+def merge_block_names(blocks: list[list[tuple[str, str, str]]]) -> list[tuple[str, str, str]]:
+    """Nombres de varios bloques (cada uno ya sin conflictos). Entre bloques la etiqueta de una persona puede
+    cambiar: un mismo nombre con varias etiquetas se conserva (todas apuntan a él); solo se quita una etiqueta
+    que en dos bloques lleva nombres distintos."""
+    out: dict[str, tuple[str, str, str]] = {}
+    bad: set[str] = set()
+    for names in blocks:
+        for label, name, gender in names:
+            key = _fold(label)
+            if key in out and _fold(out[key][1]) != _fold(name):
+                bad.add(key)
+            out.setdefault(key, (label, name, gender))
+    return [v for k, v in out.items() if k not in bad]
 
 
 def _clean_names(values: Any, cast: tuple[str, ...]) -> tuple[tuple[str, str, str], ...]:
@@ -251,7 +266,7 @@ def build_story_prompt(block: Block, dialogue: str = "", prev_summary: str = "",
         f" who matter in this clip (at most {CAST_MAX}), each with a stable short label IN CATALAN that identifies"
         " them for the whole video: article + noun + one or two distinguishing visible traits, at most 7 words,"
         " e.g. \"l'home alt amb jersei blau\" or \"la dona de les ulleres\"; labels of different people must differ"
-        " already in their first words, and each person always keeps the same label; \"setting\" ="
+        " already in their first words, labels never contain a name (names go in \"names\"), and each person always keeps the same label; \"setting\" ="
         " the situation at the very start, all text values in CATALAN: {\"place\" = where it takes place as a"
         " short noun phrase with its article, \"time_of_day\" = e.g. \"de dia\" or \"de nit\" if visible else"
         " empty, \"people_count\" = how many people are visible at the start, \"people\" = the stable short"

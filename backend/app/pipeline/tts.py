@@ -113,7 +113,11 @@ def speak(text: str, max_seconds: float | None) -> AudioResult:
     if first.fits:
         return first
     budget = max(1, math.floor(WORDS_PER_SECOND * TTS_MAX_SPEED * max_seconds))
-    second = _attempt(write.shorten(text, budget), max_seconds)
+    short = write.shorten(text, budget)
+    if len(write.generic_people(short)) > len(write.generic_people(text)):
+        # el acortado perdió la etiqueta o el nombre de alguien («L'home somriu»): mejor el original
+        return first
+    second = _attempt(short, max_seconds)
     if second.fits or second.duration < first.duration:
         return second
     return first

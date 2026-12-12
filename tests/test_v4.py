@@ -125,7 +125,7 @@ def test_no_style_lines_in_v3():
 
 def test_story_prompt_rule(v4):
     from backend.app.pipeline import story
-    assert story.V4_TEXT_CA_RULE in story.build_story_prompt((0.0, 30.0)) and story.story_version() == 6
+    assert story.V4_TEXT_CA_RULE in story.build_story_prompt((0.0, 30.0)) and story.story_version() == 7
 
 
 # --- 3. tipo de evento ---------------------------------------------------------------------

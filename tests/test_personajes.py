@@ -151,11 +151,12 @@ def test_consensus_keeps_name_only_if_all_runs_agree():
 def test_story_names_merge_across_blocks():
     b1 = story_mod.StoryBlock(0, 30, "s", cast=("a",), names=(("a", "Marc", "m"), ("b", "Pau", "m")))
     b2 = story_mod.StoryBlock(30, 60, "s", cast=("a",), names=(("a", "Marc", "m"), ("c", "Pau", "m")))
-    assert story_mod.Story((b1, b2)).names == [("a", "Marc", "m")]
+    # entre bloques la etiqueta de una persona puede cambiar: «Pau» se queda con las dos
+    assert story_mod.Story((b1, b2)).names == [("a", "Marc", "m"), ("b", "Pau", "m"), ("c", "Pau", "m")]
 
 
 def test_story_versions_bumped():
-    assert story_mod.STORY_VERSION == 5 and story_mod.STORY_VERSION_V4 == 6
+    assert story_mod.STORY_VERSION == 6 and story_mod.STORY_VERSION_V4 == 7
 
 
 def test_adopt_story_cast_loads_names_and_genders():
@@ -275,3 +276,29 @@ def test_speak_key_personalises_story_sentence(monkeypatch):
     draft = asyncio.run(eng._speak_key(SimpleNamespace(speak=None), gap, VisionResult(description="x"), d, {}, 0,
                                        Event(1.0, "x", key=True), True))
     assert draft.written == "En Goku, el guerrer del quimono taronja abraça un home de pell verda."
+
+
+def test_merge_block_names_keeps_same_name_with_new_label():
+    from backend.app.pipeline.story import merge_block_names
+
+    out = merge_block_names([[("el noi de samarreta verda", "David", "m")],
+                             [("el noi de la jaqueta", "David", "m"), ("l'home alt", "Lopes", "m")],
+                             [("l'home alt", "Ramon", "m")]])
+    assert ("el noi de samarreta verda", "David", "m") in out
+    assert ("el noi de la jaqueta", "David", "m") in out
+    assert all(label != "l'home alt" for label, _, _ in out)
+
+
+def test_speak_keeps_original_if_shortening_loses_the_label(monkeypatch):
+    from backend.app.pipeline import tts
+
+    calls = []
+
+    def fake_attempt(text, max_seconds):
+        calls.append(text)
+        return tts.AudioResult(audio=b"", duration=3.0, speed=1.0, text=text, fits=False)
+
+    monkeypatch.setattr(tts, "_attempt", fake_attempt)
+    monkeypatch.setattr(tts.write, "shorten", lambda text, budget: "L'home somriu.")
+    out = tts.speak("L'home de la camisa beix somriu.", 1.0)
+    assert out.text == "L'home de la camisa beix somriu." and calls == ["L'home de la camisa beix somriu."]
