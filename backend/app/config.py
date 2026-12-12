@@ -69,6 +69,8 @@ TTS_MAX_SPEED: float = 1.2
 TTS_SPEED_STEP: float = 0.05
 TTS_SILENCE_DB: float = -40.0
 TTS_SILENCE_PAD_MS: int = 50
+# Confianza mínima (0-1) de un personaje de la ficha para entrar en los prompts.
+CONTEXT_MIN_CONFIDENCE: float = 0.6
 
 
 def _env_set(name: str) -> frozenset[str]:
@@ -109,6 +111,8 @@ class Settings:
     max_concurrency: int = field(default_factory=lambda: _env_int("MAX_CONCURRENCY", 4))
     videos_dir: Path = field(default_factory=lambda: ROOT_DIR / _env("VIDEOS_DIR", default="data/videos"))
     cache_dir: Path = field(default_factory=lambda: ROOT_DIR / _env("CACHE_DIR", default="data/cache"))
+    # Fichas de contexto manuales (plan B): data/context/<video_id>.json
+    context_dir: Path = field(default_factory=lambda: ROOT_DIR / _env("CONTEXT_DIR", default="data/context"))
     frontend_dir: Path = ROOT_DIR / "frontend"
 
     # Streaming (fase 2): vacío = ningún vídeo de YouTube permitido

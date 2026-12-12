@@ -24,14 +24,26 @@ RESPONSE_SCHEMA = {
     "properties": {
         "description": {"type": "string"},
         "on_screen_text": {"type": "string"},
+        "people": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"label": {"type": "string"}, "label_ca": {"type": "string"}},
+            "required": ["label", "label_ca"]}},
     },
     "required": ["description", "on_screen_text"],
 }
 
 
+class Person(BaseModel):
+    """Persona sin nombre con etiqueta fija (inglés) y su forma catalana con artículo."""
+
+    label: str
+    label_ca: str = ""
+
+
 class VisionResult(BaseModel):
     description: str
     on_screen_text: str = ""
+    people: list[Person] = []
 
 
 def _frame_times(gap: Gap) -> list[float]:
@@ -77,7 +89,8 @@ def extract_frames(video: Path, gap: Gap, out_dir: Path | None = None) -> list[P
     return paths
 
 
-def build_prompt(has_prev_shot: bool, context: str = "") -> str:
+def build_prompt(has_prev_shot: bool, context: str = "", sheet_hint: str = "",
+                 known_people: tuple[str, ...] | list[str] = ()) -> str:
     """Prompt en inglés para Gemini."""
     lines = [
         "You are an audio-description assistant for blind and low-vision viewers.",
@@ -92,6 +105,12 @@ def build_prompt(has_prev_shot: bool, context: str = "") -> str:
         " words; ignore background writing (chalkboards, posters, labels,"
         " clothing) and partially visible or cut-off words; empty string if none.",
     ]
+    if sheet_hint.strip():
+        # Con ficha: se puede nombrar a los personajes listados, solo si encajan con su aspecto.
+        lines[3] = ("Name a listed character ONLY when they clearly match the listed appearance in these "
+                    "frames; otherwise describe them visually "
+                    'such as "a woman" or "a man with a hat". Never name anyone not in the list.')
+        lines.append(sheet_hint.strip())
     if has_prev_shot:
         lines.append(
             "The last image is the previous shot: use it only to know what is new. Describe only the current shot (the other images); never describe the previous shot."
@@ -101,7 +120,17 @@ def build_prompt(has_prev_shot: bool, context: str = "") -> str:
             "Do not repeat information already present in this dialogue context:\n"
             + context.strip()
         )
-    lines.append('Answer as JSON with the keys "description" and "on_screen_text".')
+    lines.append(
+        'In "people" give one entry {"label", "label_ca"} for each visible person WITHOUT a name from the '
+        'list: label is a short distinctive English label such as "the red-haired man" (hair, clothes), '
+        "label_ca its Catalan form with article such as \"l'home pèl-roig\". If a person matches one of the "
+        '"Recurring unnamed people" given, reuse exactly that label and use that same label in '
+        '"description"; otherwise create a new short distinctive one. Do not label named characters.'
+    )
+    if known_people:
+        lines.append("Recurring unnamed people already described (reuse the exact label if the same person appears):\n"
+                     + "\n".join(f"- {p}" for p in known_people))
+    lines.append('Answer as JSON with the keys "description", "on_screen_text" and "people".')
     return "\n".join(lines)
 
 
@@ -113,9 +142,10 @@ def clean_on_screen_text(text: str) -> str:
     return collapsed
 
 
-def describe(gap: Gap, frames: list[Path], context: str = "") -> VisionResult:
+def describe(gap: Gap, frames: list[Path], context: str = "", sheet_hint: str = "",
+             known_people: tuple[str, ...] | list[str] = ()) -> VisionResult:
     """Describe el hueco con Gemini (modelo de `settings.gemini_model`)."""
-    prompt = build_prompt(gap.prev_shot is not None, context)
+    prompt = build_prompt(gap.prev_shot is not None, context, sheet_hint, known_people)
     raw = describe_images(frames, prompt, response_schema=RESPONSE_SCHEMA)
     try:
         result = VisionResult.model_validate_json(raw)

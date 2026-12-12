@@ -40,7 +40,7 @@ def _truncate(text: str, budget_words: int) -> str:
     return " ".join(words[: max(3, int(budget_words))])
 
 
-def write(vision: VisionResult, decision: Decision, budget_words: int) -> str:
+def write(vision: VisionResult, decision: Decision, budget_words: int, names: tuple[str, ...] = ()) -> str:
     """STUB: se sustituye por T12. Sin red: texto en pantalla o descripción, recortado."""
     text = vision.on_screen_text if decision.tipo == "text" and vision.on_screen_text.strip() else vision.description
     return _truncate(text, budget_words)
