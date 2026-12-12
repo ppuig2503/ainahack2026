@@ -98,7 +98,7 @@ def test_uploaded_video_resolves_as_local_source_with_its_profile(env, project):
     info = asyncio.run(sources.resolve("local", project["video_id"]))
     assert info.path == paths.uploads_dir() / f"{project['video_id']}.mp4"
     assert studio.project_profile(project["video_id"]) == "extended"
-    assert studio.project_profile("merli") is None  # vídeo de demo: sin perfil
+    assert studio.project_profile("minut_felic_1") is None  # vídeo de demo: sin perfil
 
 
 @pytest.mark.parametrize("name,ctype", [("virus.exe", "video/mp4"), ("clip.mp4", "text/plain"),

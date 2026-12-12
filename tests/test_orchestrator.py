@@ -185,13 +185,13 @@ def test_api_routes():
     client = TestClient(app)
     assert client.post("/process", json={"video_id": "no_existeix"}).status_code == 404
     assert client.post("/process", json={"video_id": "../etc"}).status_code == 404
-    r = client.get("/media/merli/video.mp4")
+    r = client.get("/media/minut_felic_1/video.mp4")
     assert r.status_code == 200 and r.headers["content-type"] == "video/mp4"
     assert client.get("/media/no_existeix/video.mp4").status_code == 404
     dotted = "hem-de-parlar-la-familia-del-super3-ytmp4.savetube.vip"
     assert client.get(f"/media/{dotted}/video.mp4").status_code == 200
     assert client.get("/media/a..b/video.mp4").status_code == 404
-    assert {v["id"] for v in client.get("/videos").json()} >= {"merli", "plats_bruts"}
+    assert {v["id"] for v in client.get("/videos").json()} >= {"minut_felic_1", "minut_felic_3"}
 
 
 def test_empty_write_skips_speak(video, tmp_path):

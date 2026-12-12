@@ -1,4 +1,4 @@
-"""B4: WebSocket /ws/stream, todo sin red (pasos simulados y vídeo local `merli`)."""
+"""B4: WebSocket /ws/stream, todo sin red (pasos simulados y vídeo local `minut_felic_1`)."""
 
 import dataclasses
 import json
@@ -39,7 +39,7 @@ def env(tmp_path, monkeypatch):
     return tmp_path, calls
 
 
-def hello(vid="merli", source="local", position=0.0, **over):
+def hello(vid="minut_felic_1", source="local", position=0.0, **over):
     msg = {"type": "hello", "protocol": 1, "video": {"source": source, "id": vid},
            "position": position, "playing": True, "rate": 1.0}
     return {**msg, **over}
@@ -106,7 +106,7 @@ def test_sesion_completa(env):
         assert first["type"] == "status" and first["state"] == "fetching"
         assert first["buffer_ahead"] == 0 and first["ready_ranges"] == []
         ready = w.recv()
-        assert ready["type"] == "ready" and ready["video_id"] == "merli" and ready["protocol"] == 1
+        assert ready["type"] == "ready" and ready["video_id"] == "minut_felic_1" and ready["protocol"] == 1
         assert ready["chunk_seconds"] == 30 and ready["buffer_target"] == 60
         msgs = w.until("complete")
         w.raw_all = list(w.raw)
@@ -117,7 +117,7 @@ def test_sesion_completa(env):
         assert len(ids) == len(set(ids))
         for s in segs:
             StreamSegment.model_validate(s)
-            assert (tmp / "merli" / s["audio_url"].rsplit("/", 1)[1]).is_file()
+            assert (tmp / "minut_felic_1" / s["audio_url"].rsplit("/", 1)[1]).is_file()
         assert msgs[-1] == {"type": "complete", "segments": len(set(ids))}
         # secretos y rutas (test 4)
         for raw in w.raw:
@@ -187,7 +187,7 @@ def test_errores_de_protocolo(env):
     bad_first(env, {"hola": 1}, "bad_message")
     bad_first(env, hello(protocol=2), "unsupported_protocol")
     bad_first(env, hello(position="x"), "bad_message")
-    bad_first(env, {**hello(), "video": "merli"}, "bad_message")
+    bad_first(env, {**hello(), "video": "minut_felic_1"}, "bad_message")
     bad_first(env, hello(source="ftp"), "bad_message")
 
 
@@ -200,7 +200,7 @@ def test_errores_de_video(env, monkeypatch):
 
 def test_mensajes_invalidos_tras_hello(env):
     with TestClient(app) as client:
-        for bad in ("{roto", {"type": "hello", "protocol": 1, "video": {"source": "local", "id": "merli"}},
+        for bad in ("{roto", {"type": "hello", "protocol": 1, "video": {"source": "local", "id": "minut_felic_1"}},
                     {"type": "position", "t": 1, "playing": True, "rate": 1, "reason": "otra"}):
             w = session(client, hello())
             w.until("ready")

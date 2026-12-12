@@ -14,7 +14,7 @@ from backend.app.pipeline.gaps import Gap
 from backend.app.pipeline.ingest import IngestResult, Shot
 
 ROOT = Path(__file__).resolve().parents[1]
-CLIPS = ["merli.mp4", "plats_bruts.mp4", "merli.mp4"]
+CLIPS = ["minut_felic_1.mp4", "minut_felic_3.mp4", "minut_felic_1.mp4"]
 
 
 @pytest.mark.parametrize("path", ["/home/user/My Video/clip.mp4", r"C:\Users\Jane Doe\clip.mp4",

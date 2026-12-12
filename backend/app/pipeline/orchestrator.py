@@ -199,7 +199,7 @@ async def process(video_path: str | Path, *, min_gap: float | None = None, offli
     min_gap = profile.min_gap_for(profile_name) if min_gap is None else min_gap
     video_id = video_path.stem
     sheet = await asyncio.to_thread(_sheet_for, video_id, video_path, steps, cache_dir)
-    params = {"min_gap": min_gap, "stubbed": steps.stubbed, "pipeline_version": pipeline_version(), "tts_lufs": config.TTS_TARGET_LUFS,
+    params = {"min_gap": min_gap, "stubbed": steps.stubbed, "pipeline_version": pipeline_version(), "tts_lufs": config.TTS_TARGET_LUFS, "tts_speed": config.TTS_BASE_SPEED,
               "engine": engine_mode(steps), "sheet": ctx.sheet_digest(sheet),
               **({"profile": profile_name} if profile_name else {})}
     if not force and (hit := cache.load(video_id, video_path, params, cache_dir)):

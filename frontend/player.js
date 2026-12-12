@@ -346,6 +346,9 @@
   // --- Interfície: subtítol, llista, barra de progrés ---------------------
   const VIDEOS = {
     plats_bruts: { title: "Plats Bruts: el dia de Nadal", desc: "Escena de la sèrie de TV3 amb molta acció visual mentre en David i en Lopes paren la taula de Nadal." },
+    minut_felic_1: { title: "Minut feliç: «Infeliç» (cap. 1)", desc: "Websèrie en català amb Martina Tresserra i Edu Buch. Vídeo: Minut feliç, llicència CC BY." },
+    minut_felic_2: { title: "Minut feliç: «Lennon» (cap. 2)", desc: "Websèrie en català de Minut feliç. Vídeo: Minut feliç, llicència CC BY." },
+    minut_felic_3: { title: "Minut feliç: «Llàgrimes» (cap. 3)", desc: "Websèrie en català amb Martina Tresserra, Laura Aubert i Pau Vinyals. Vídeo: Minut feliç, llicència CC BY." },
     merli: { title: "Merlí: «Pensau per vosaltres mateixos»", desc: "Escena gairebé tota de diàleg. L'únic silenci útil és al final: serveix per provar el mode estès." },
   };
 

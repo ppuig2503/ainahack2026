@@ -114,9 +114,9 @@ def test_existing_file_skips_download(cfg, fakes):
 
 
 def test_local_merli():
-    info = run(sources.resolve("local", "merli"))
-    assert info.video_id == "merli" and info.title is None
-    assert info.path == ROOT_DIR / "data/videos/merli.mp4"
+    info = run(sources.resolve("local", "minut_felic_1"))
+    assert info.video_id == "minut_felic_1" and info.title is None
+    assert info.path == ROOT_DIR / "data/videos/minut_felic_1.mp4"
     assert info.duration == pytest.approx(56.67, abs=0.1)
 
 
