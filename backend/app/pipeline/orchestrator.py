@@ -337,6 +337,7 @@ async def _process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = 
                         memory: VideoMemory | None = None,
                         speech: list[tuple[float, float]] | None = None,
                         span: tuple[float, float] | None = None, carry: bool = False, story: Any = None,
+                        recent: tuple[float, ...] = (), last_said: float | None = None,
                         ) -> tuple[list[tuple[Gap, str, Any, Decision]], list[dict[str, Any]]]:
     """Visión -> decisión (serie, encadenando `prev`) -> redacción + voz (paralelo) -> modo por encaje.
 
@@ -353,6 +354,8 @@ async def _process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = 
     siguen el camino por hueco. `carry`: quedan eventos para el trozo siguiente (streaming).
     `story` (pipeline/story.py): historia ya calculada; si falta y hay paso `steps.story`, se calcula (o se
     lee de la caché) la primera vez que hace falta y así se comparte entre trozos.
+    `recent` y `last_said` (ENGINE_V4): inicios y fin de las AD ya dichas antes de estos huecos, para la
+    densidad objetivo y la cobertura mínima del motor de eventos.
     """
     memory = memory if memory is not None else VideoMemory()
     out_dir = cache.video_dir(ing.video_id, cache_dir)
@@ -385,7 +388,8 @@ async def _process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = 
     by_start = {g.start: per_gap[i] for i, g in enumerate(classic)}
     if engine:
         e_drafts, e_by_start = await engine.drafts(memory, prev, lines, context, dialogue_on, sem,
-                                                   out_dir / "frames", speech, last_pause_end, carry)
+                                                   out_dir / "frames", speech, last_pause_end, carry,
+                                                   recent=tuple(recent), last_said=last_said)
         drafts += e_drafts
         by_start.update(e_by_start)
         per_gap += [*per_window, *e_by_start.values()]
