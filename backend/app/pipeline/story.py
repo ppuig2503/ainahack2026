@@ -307,7 +307,7 @@ def consensus(runs: list[StoryBlock]) -> StoryBlock:
 def _one_run(clip: bytes, block: Block, prompt: str) -> StoryBlock:
     from ..clients.gemini import describe_video
 
-    return parse_story(describe_video(clip, prompt, response_schema=STORY_SCHEMA), block)
+    return parse_story(describe_video(clip, prompt, response_schema=STORY_SCHEMA, hedge_seconds=0), block)
 
 
 def describe_story(video: Path, block: Block, dialogue: str, prev_summary: str, work_dir: Path,
