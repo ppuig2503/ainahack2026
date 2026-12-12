@@ -13,6 +13,7 @@ import logging
 import math
 import re
 
+from backend.app import config
 from backend.app.clients import aina
 from backend.app.config import (
     OPENING_DUPLICATE_OVERLAP,
@@ -154,12 +155,14 @@ def _complete_partial_label(text: str, label: str, hide) -> str:
 
 
 def apply_cast_labels(text: str, cast: list[str]) -> str:
-    """Pone la etiqueta del reparto donde ALIA escribe «un home»/«l'home» sin modificador.
+    """Pone la etiqueta del reparto donde ALIA escribe «un home»/«l'home» sin modificador (no en el camino simple).
 
     Solo si es inequívoco: exactamente una etiqueta de ese género (y, para el definido pelado,
     una sola aparición); si no, el definido pelado vuelve a indefinido («un home», «un altre home»).
     Las etiquetas ya presentes en el texto no se tocan.
     """
+    if config.KEY_PATH == "simple":
+        return text
     kept: list[str] = []
 
     def hide(value: str) -> str:
@@ -198,6 +201,27 @@ def clean(text: str) -> str:
     if first and first[-1] not in ".!?…":
         first += "."
     return first
+
+
+def mechanical(text: str) -> str:
+    """Única limpieza que recibe una frase ya escrita en catalán: sin comillas, con punto y números en palabras."""
+    from backend.app.pipeline.tts import numbers_to_words
+
+    return numbers_to_words(clean(text))
+
+
+def translate_literal(description: str, budget_words: int) -> str:
+    """Traducción literal al catalán de la descripción inglesa de un momento clave (sin añadir nada)."""
+    text = clean(aina.chat(
+        [{"role": "system", "content": SYSTEM_PROMPT},
+         {"role": "user", "content": ("Tradueix al català, literalment i en present: tradueix, no afegeixis res. "
+                                       f"Màxim {budget_words} paraules. Respon només amb la frase.\n\n{description}")}],
+        temperature=0.0, max_tokens=WRITE_MAX_TOKENS))
+    for _ in range(WRITE_MAX_SHORTEN_TRIES):
+        if count_words(text) <= budget_words:
+            break
+        text = shorten(text, budget_words)
+    return text
 
 
 def _cast_line(decision: Decision) -> str:
@@ -433,6 +457,8 @@ def _write_opening(vision: VisionResult, decision: Decision, budget_words: int) 
         budget_words -= count_words(literal)
         if budget_words < OPENING_MIN_SCENE_WORDS:
             return literal
+    if config.KEY_PATH == "simple" and vision.opening_ca.strip():
+        return f"{_fit_draft(mechanical(vision.opening_ca), budget_words)} {literal}".strip()
     if vision.opening_draft.strip():
         return f"{_write_opening_from_setting(vision, decision, budget_words)} {literal}".strip()
     scene = _opening_scene(vision, decision, budget_words)

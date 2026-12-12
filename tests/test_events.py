@@ -140,7 +140,7 @@ def test_events_mode_falls_back_to_gaps_without_events_step(tmp_path):
         config.ENGINE_MODE = "gaps"
 
 
-def test_slot_gets_best_event_and_combination_reaches_write(tmp_path):
+def test_slot_gets_best_event_and_combination_reaches_write(tmp_path, full_path):
     spoken = []
     evs = [Event(1.0, "A woman waves.", importance=2), Event(4.0, "The door opens.", importance=3)]
     results, per_gap = run(make_steps({0.0: evs}, spoken), [gap(6, 14)], tmp=tmp_path, span=WINDOW)

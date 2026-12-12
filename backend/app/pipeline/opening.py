@@ -94,7 +94,7 @@ def with_setting(vis: VisionResult, story) -> VisionResult:
     dónde, cuándo y los elementos que importan) y la apertura determinista en catalán (`opening_draft`).
     Sin historia, la visión no cambia."""
     setting = story.setting if story is not None else None
-    if setting is None or not (setting.place or setting.people or setting.elements):
+    if setting is None or not (setting.place or setting.people or setting.elements or setting.opening_ca):
         return vis
     where = ", ".join(x for x in (setting.place, setting.time_of_day) if x)
     parts = [f"Setting: {where}." if where else "",
@@ -105,7 +105,8 @@ def with_setting(vis: VisionResult, story) -> VisionResult:
     return vis.model_copy(update={"description": f"{context} {vis.description}".strip(),
                                   "place": setting.place or vis.place,
                                   "people": list(setting.people) or vis.people,
-                                  "opening_draft": build_opening_draft(setting)})
+                                  "opening_draft": build_opening_draft(setting),
+                                  "opening_ca": setting.opening_ca})
 
 
 def opening_decision() -> Decision:

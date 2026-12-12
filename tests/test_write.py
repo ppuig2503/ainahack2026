@@ -238,6 +238,11 @@ class OpeningFitTests(unittest.TestCase):
 class CastLabelTests(unittest.TestCase):
     CAST = ["l'home de la camisa grisa"]
 
+    def setUp(self):
+        patcher = mock.patch.object(write_mod.config, "KEY_PATH", "full")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_replaces_generic_man_mid_and_start(self):
         self.assertEqual(write_mod.apply_cast_labels("Un home obre la porta.", self.CAST),
                          "L'home de la camisa grisa obre la porta.")

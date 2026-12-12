@@ -32,7 +32,7 @@ from .vision import AD_PRINCIPLES
 
 log = logging.getLogger("descriu.pipeline")
 
-STORY_VERSION = 3
+STORY_VERSION = 4
 KINDS = ("start", "result", "state")
 DEFAULT_KIND = "state"
 MARGIN = 1.0  # s; tolerancia al validar que `t` cae dentro del bloque
@@ -49,13 +49,15 @@ STORY_SCHEMA = {
             "people_count": {"type": "integer"},
             "people": {"type": "array", "items": {"type": "string"}},
             "story_elements_at_start": {"type": "array", "items": {"type": "string"}},
-        }, "required": ["place", "time_of_day", "people_count", "people", "story_elements_at_start"]},
+            "opening_ca": {"type": "string"},
+        }, "required": ["place", "time_of_day", "people_count", "people", "story_elements_at_start", "opening_ca"]},
         "key_moments": {"type": "array", "items": {
             "type": "object",
             "properties": {"t": {"type": "number"}, "description": {"type": "string"},
+                           "text_ca": {"type": "string"},
                            "why_it_matters": {"type": "string"},
                            "kind": {"type": "string", "enum": list(KINDS)}},
-            "required": ["t", "description", "why_it_matters", "kind"],
+            "required": ["t", "description", "text_ca", "why_it_matters", "kind"],
         }},
     },
     "required": ["summary", "cast", "setting", "key_moments"],
@@ -68,6 +70,7 @@ class KeyMoment:
     description: str
     why_it_matters: str = ""
     kind: str = DEFAULT_KIND  # "start" (empieza una acción), "result" (su resultado) o "state" (un estado visible)
+    text_ca: str = ""  # la frase ya en catalán (camino simple); vacío: ALIA traduce la descripción
 
 
 @dataclass(frozen=True)
@@ -77,6 +80,7 @@ class Setting:
     people: tuple[str, ...] = ()  # etiquetas de aspecto estables (en catalán) de las personas del principio
     elements: tuple[str, ...] = ()  # lo visible al empezar que importa para la historia (sin avanzar nada)
     people_count: int = 0
+    opening_ca: str = ""  # la apertura ya en catalán (camino simple); vacío: apertura determinista
 
 
 @dataclass(frozen=True)
@@ -96,8 +100,8 @@ class StoryBlock:
     def from_dict(cls, d: dict[str, Any]) -> "StoryBlock":
         s = d.get("setting") or {}
         setting = Setting(s.get("place", ""), s.get("time_of_day", ""), tuple(s.get("people", ())),
-                          tuple(s.get("elements", ())), int(s.get("people_count", 0)))
-        moments = tuple(KeyMoment(float(m["t"]), m["description"], m.get("why_it_matters", ""), m.get("kind", DEFAULT_KIND))
+                          tuple(s.get("elements", ())), int(s.get("people_count", 0)), s.get("opening_ca", ""))
+        moments = tuple(KeyMoment(float(m["t"]), m["description"], m.get("why_it_matters", ""), m.get("kind", DEFAULT_KIND), m.get("text_ca", ""))
                         for m in d.get("moments", ()))
         return cls(float(d["start"]), float(d["end"]), d["summary"], setting, moments, tuple(d.get("cast", ())))
 
@@ -124,7 +128,7 @@ class Story:
 
     def key_events(self, span: Block) -> list[Event]:
         """Momentos clave de `span` como eventos de importancia máxima; los de la apertura se omiten."""
-        return [Event(m.t, m.description, importance=STORY_KEY_IMPORTANCE, key=True)
+        return [Event(m.t, m.description, importance=STORY_KEY_IMPORTANCE, key=True, text_ca=m.text_ca)
                 for b in self.blocks for m in b.moments
                 if span[0] <= m.t < span[1] and m.t >= KEY_OPENING_SECONDS]
 
@@ -186,11 +190,18 @@ def build_story_prompt(block: Block, dialogue: str = "", prev_summary: str = "",
         " empty, \"people_count\" = how many people are visible at the start, \"people\" = the stable short"
         " appearance labels of those people, copied EXACTLY from \"cast\", \"story_elements_at_start\" ="
         " short noun phrases for the visible things at the very start that matter to follow the story (objects,"
-        " decoration, how things are laid out), WITHOUT revealing anything that happens later}; \"key_moments\" ="
+        " decoration, how things are laid out), WITHOUT revealing anything that happens later, \"opening_ca\" ="
+        " the opening a blind viewer hears first, in CATALAN, at most 20 words, as one or two short sentences:"
+        " the place, how many people there are and how they look, and the story-relevant things visible at the"
+        " start, with NO spoilers; COUNT the people carefully across the first seconds of the clip (people who"
+        " walk in or are partly hidden count too) before writing the number}; \"key_moments\" ="
         " between 3 and"
         f" {STORY_KEY_MOMENTS_MAX} items in time order, each {{\"t\" = seconds FROM THE START OF THE CLIP"
         " when the moment is visible, \"description\" = one factual sentence in English, present tense,"
-        " describing the RESULT that can be seen, \"why_it_matters\" = why a blind viewer needs it, \"kind\" ="
+        " describing the RESULT that can be seen, \"text_ca\" = the same moment as the sentence a blind viewer"
+        " will hear, IN CATALAN, at most 15 words, present tense, focused on the visible result, with concrete"
+        " clothing, objects and colours, no emotions or intentions, and no person's name unless it is said in the"
+        " dialogue and it is clear who it is, \"why_it_matters\" = why a blind viewer needs it, \"kind\" ="
         " \"result\" if it is the outcome of an action or a change, \"state\" if it is something visible that"
         " holds, \"start\" only if it merely begins an action}. Key moments must be OUTCOMES and state changes"
         " a viewer needs, never the mere start of an action (not \"they go into the rooms\" but how they look"
@@ -226,7 +237,7 @@ def _clean_moment(raw: Any, duration: float, offset: float) -> KeyMoment | None:
         return None
     kind = _text(raw.get("kind")).lower()
     return KeyMoment(round(min(max(t, 0.0), duration) + offset, 3), description, _text(raw.get("why_it_matters")),
-                     kind if kind in KINDS else DEFAULT_KIND)
+                     kind if kind in KINDS else DEFAULT_KIND, _text(raw.get("text_ca")))
 
 
 def merge_starts(moments: list[KeyMoment]) -> list[KeyMoment]:
@@ -253,7 +264,8 @@ def parse_story(raw: str, block: Block) -> StoryBlock:
         raise ValueError(f"Respuesta de historia sin resumen: {raw[:300]!r}")
     s = data.get("setting") if isinstance(data.get("setting"), dict) else {}
     setting = Setting(_text(s.get("place")), _text(s.get("time_of_day")),
-                      _texts(s.get("people")), _texts(s.get("story_elements_at_start")), _count(s.get("people_count")))
+                      _texts(s.get("people")), _texts(s.get("story_elements_at_start")), _count(s.get("people_count")),
+                      _text(s.get("opening_ca")))
     items = data.get("key_moments") if isinstance(data.get("key_moments"), list) else []
     moments = [m for m in (_clean_moment(i, block[1] - block[0], block[0]) for i in items) if m is not None]
     return StoryBlock(block[0], block[1], _text(data["summary"]), setting,
@@ -280,7 +292,8 @@ def consensus(runs: list[StoryBlock]) -> StoryBlock:
         if all(others):
             group = [m, *others]
             kind = "result" if any(x.kind == "result" for x in group) else m.kind
-            agreed.append(dataclasses.replace(m, t=round(sum(x.t for x in group) / len(group), 3), kind=kind))
+            agreed.append(dataclasses.replace(m, t=round(sum(x.t for x in group) / len(group), 3), kind=kind,
+                                              text_ca=m.text_ca))  # la frase, la de la primera llamada
     moments = merge_starts(agreed or list(first.moments))[:STORY_KEY_MOMENTS_MAX]
     return dataclasses.replace(first, moments=tuple(moments))
 

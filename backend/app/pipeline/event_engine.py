@@ -15,15 +15,18 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from .. import config
 from ..config import EVENT_WINDOW_SECONDS, KEY_PAUSE_COMBINED_WORDS, PAUSE_MAX_WORDS
 from .decide import MAX_IMPORTANCE, Decision, PrevDescription
 from .dialogue import DialogueLine, lines_in_window
 from .events import Event, format_dialogue
 from .gaps import Gap
+from .key_simple import key_text
 from .lookback import shot_mids
 from .memory import VideoMemory, same_text
-from .orchestrator import (Steps, _call, _checked_write, _decide, _Draft, _track_memory, _with_names,
+from .orchestrator import (FIT_EPSILON, Steps, _call, _checked_write, _decide, _Draft, _track_memory, _with_names,
                            _write_speak)
+from .write import budget_words
 from .scheduler_ad import Assignment, Slot, schedule
 from .story import dedupe_against_key
 from .vision import VisionResult
@@ -160,8 +163,9 @@ class EventEngine:
             timing: dict[str, Any] = {"start": gap.start, "end": gap.end}
             key = any(e.key for e in a.events)
             dec = key_decision() if key else await _decide(self.steps, gap, vis, text, prev, timing, fallback, i)
-            dec = await _track_memory(self.steps, memory, vis, dec, timing, i)
-            dec = _with_names(dec, memory, text if dialogue_on else "")
+            if not (key and config.KEY_PATH == "simple"):  # el momento clave simple no usa reparto ni nombres
+                dec = await _track_memory(self.steps, memory, vis, dec, timing, i)
+                dec = _with_names(dec, memory, text if dialogue_on else "")
             if dec.describe:
                 dec = dec.model_copy(update={"importance": max(dec.importance, *(e.importance for e in a.events))})
                 prev = PrevDescription(text=vis.description, end=gap.end)
@@ -172,7 +176,9 @@ class EventEngine:
             if not dec.describe:
                 return None
             async with sem:
-                if pause:
+                if key and config.KEY_PATH == "simple":
+                    draft = await _speak_key(self.steps, gap, vis, dec, timing, i, events_of[i][0], pause)
+                elif pause:
                     budget = KEY_PAUSE_COMBINED_WORDS if sum(e.key for e in events_of[i]) > 1 else PAUSE_MAX_WORDS
                     draft = await _write_pause(self.steps, gap, vis, dec, timing, i, budget)
                 else:
@@ -216,3 +222,19 @@ async def _write_pause(steps: Steps, gap: Gap, vis: VisionResult, dec: Any, timi
         log.error("write/speak falló en la pausa %d: se descarta: %s", i, exc)
         return None
     return _Draft(gap, vis, dec, text, audio, False, pause=True)
+
+
+async def _speak_key(steps: Steps, gap: Gap, vis: VisionResult, dec: Decision, timing: dict[str, float], i: int,
+                     event: Event, pause: bool) -> _Draft | None:
+    """Camino simple: la frase del momento clave sale de `key_text` y se locuta (hueco: duck; pausa: sin límite)."""
+    budget = PAUSE_MAX_WORDS if pause else budget_words(gap, "duck")
+    try:
+        text = await key_text(steps, event, budget, timing, _call)
+        if not text.strip():
+            return None
+        audio = await _call("speak", steps.speak, text, None if pause else gap.duration, timing=timing)
+    except Exception as exc:  # noqa: BLE001
+        log.error("key/speak ha fallat al moment clau %d: es descarta: %s", i, exc)
+        return None
+    return _Draft(gap, vis, dec, text, audio, pause or float(audio.duration) <= gap.duration + FIT_EPSILON,
+                  pause=pause)

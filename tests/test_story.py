@@ -143,7 +143,7 @@ def test_key_pause_in_process_gaps_within_min_interval(tmp_path):
     assert [(g.start, d.mode) for g, _, _, d in res] == [(15.0, "pause")]
 
 
-def test_key_moment_takes_slot_before_window_event(tmp_path):
+def test_key_moment_takes_slot_before_window_event(tmp_path, full_path):
     class Fake:
         def key_events(self, span):
             return [key(3.0, "Both come out dressed up.")]
@@ -273,7 +273,7 @@ def test_scorer_parses_verdicts_and_opening_only():
     assert "Surten" not in asked[0] and "Un dinar" in asked[0]  # la apertura solo ve el segmento de t=0
 
 
-def test_cast_label_is_not_duplicated_when_alia_writes_it_partially():
+def test_cast_label_is_not_duplicated_when_alia_writes_it_partially(full_path):
     from backend.app.pipeline.write import apply_cast_labels
     label = ["l'home calb amb camisa grisa"]
     assert apply_cast_labels("L'home calb surt.", label) == "L'home calb amb camisa grisa surt."
@@ -295,7 +295,7 @@ def test_key_pause_ignores_tiny_silences_and_falls_back_to_t():
     assert [a.slot.start for a in schedule([key(8.0)], [], None).assignments] == [8.0]
 
 
-def test_two_colliding_key_pauses_are_combined_into_one():
+def test_two_colliding_key_pauses_are_combined_into_one(full_path):
     plan = schedule([key(10.0, "a"), key(22.0, "b")], [], [])
     assert len(plan.assignments) == 1 and [e.description for e in plan.assignments[0].events] == ["a", "b"]
     assert plan.assignments[0].slot.start == 22.0
@@ -339,7 +339,7 @@ def test_prompt_asks_for_outcomes_not_starts():
 
 # --- reparto global de la historia ---------------------------------------------------------
 
-def test_cast_labels_do_not_garble_compound_or_overlapping_labels():
+def test_cast_labels_do_not_garble_compound_or_overlapping_labels(full_path):
     from backend.app.pipeline.write import apply_cast_labels as apply
     compound = "la dona de la cua de cavall i l'abric vermell"
     assert apply("La dona de la cua de cavall l'abric vermell parla.", [compound]) == compound.capitalize() + " parla."
@@ -448,7 +448,7 @@ def test_key_moment_retries_without_cast_labels_when_factcheck_fails():
     assert asyncio.run(orch._checked_write(steps, vis, normal, 15, {}, "t")) == ""
 
 
-def test_key_moment_skips_short_slot_and_pauses_combined_with_neighbour():
+def test_key_moment_skips_short_slot_and_pauses_combined_with_neighbour(full_path):
     plan = schedule([key(41.0, "a"), key(51.5, "b")], [Slot(49.2, 52.0)], [])
     assert len(plan.assignments) == 1 and plan.assignments[0].slot.pause
     assert [e.description for e in plan.assignments[0].events] == ["a", "b"]

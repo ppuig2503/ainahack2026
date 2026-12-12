@@ -57,6 +57,7 @@ class Event:
     scene_start: bool = False
     visible_expressions: tuple[str, ...] = ()  # expresiones/gestos claramente visibles (sin emociones inferidas)
     key: bool = False  # momento clave de la pasada de historia: gana los huecos a los eventos de ventana
+    text_ca: str = ""  # momento clave: su frase ya en catalán (de la pasada de historia), si la hay
 
     def to_dict(self) -> dict[str, Any]:
         return {**asdict(self), "people": list(self.people),
@@ -66,7 +67,7 @@ class Event:
     def from_dict(cls, d: dict[str, Any]) -> "Event":
         return cls(float(d["t"]), d["description"], d.get("on_screen_text", ""), int(d.get("importance", 0)),
                    d.get("place", ""), tuple(d.get("people", ())), bool(d.get("scene_start", False)),
-                   tuple(d.get("visible_expressions", ())), bool(d.get("key", False)))
+                   tuple(d.get("visible_expressions", ())), bool(d.get("key", False)), d.get("text_ca", ""))
 
 
 def build_events_prompt(window: tuple[float, float], dialogue: str = "") -> str:

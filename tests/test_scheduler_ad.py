@@ -49,7 +49,7 @@ def test_each_slot_takes_the_best_remaining():
     assert names(plan) == [(4, ["a"]), (9, ["b"])]
 
 
-def test_combines_two_important_events_when_budget_allows():
+def test_combines_two_important_events_when_budget_allows(full_path):
     plan = schedule([ev(1, 2, "a"), ev(3, 3, "b")], [Slot(4, 10)])  # 6 s ~ 16 palabras
     assert names(plan) == [(4, ["a", "b"])]  # cronológico
 

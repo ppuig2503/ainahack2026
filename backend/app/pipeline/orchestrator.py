@@ -45,11 +45,11 @@ from .memory import (VideoMemory, merge_cast, places_differ, record_evidence, re
 from .names import BINDING_KINDS, NameMention
 from .opening import add_opening, opening_decision, with_setting
 from .vision import VisionResult
-from .write import LITERAL_PREFIX, budget_words, rewrite_strict
+from .write import LITERAL_PREFIX, budget_words, rewrite_strict, translate_literal
 
 log = logging.getLogger("descriu.pipeline")
 
-PIPELINE_VERSION = 10  # 10: pausas clave en cortes de frase, kind, apertura determinista, reparto de la historia, STORY_RUNS; 9: pasada de historia (momentos clave, ambientación); 8: Gemini mira el vídeo de cada ventana; 7: motor de dos listas (eventos + huecos); 6: nombres de personajes
+PIPELINE_VERSION = 11  # 11: camino simple de los momentos clave (frase catalana de la historia, apertura de la historia, sin etiquetas ni uniones); 10: pausas clave en cortes de frase, kind, apertura determinista, reparto de la historia, STORY_RUNS; 9: pasada de historia (momentos clave, ambientación); 8: Gemini mira el vídeo de cada ventana; 7: motor de dos listas (eventos + huecos); 6: nombres de personajes
 ATTEMPTS = 3
 FIT_EPSILON = 1e-6  # s; tolerancia al comparar duración de audio y hueco
 BACKOFF = 0.5  # s; se duplica en cada reintento (0,5 / 1 / 2)
@@ -82,6 +82,8 @@ class Steps:
     events: Callable[..., list] | None = None
     # pasada de historia: story(video, bloque, diálogo, resumen anterior, carpeta de trabajo) -> StoryBlock (None: sin ella)
     story: Callable[..., Any] | None = None
+    # traducción literal al catalán de la descripción inglesa de un momento clave: translate(descripción, palabras)
+    translate: Callable[[str, int], str] | None = None
 
 
 def _real_vision(video: Path, gap: Gap, context: str, frames_dir: Path) -> VisionResult:
@@ -139,7 +141,8 @@ def default_steps(offline: bool = False) -> Steps:
                  is_grounded if real_memory else None, rewrite_strict if real_memory else None,
                  extract_names if names else None, bind_name if names else None,
                  describe_events if vision is _real_vision else None,
-                 describe_story if vision is _real_vision and STORY_ENABLED else None)
+                 describe_story if vision is _real_vision and STORY_ENABLED else None,
+                 translate_literal if real_memory else None)
 
 
 async def _call(name: str, fn: Callable, *args, timing: dict[str, float] | None = None) -> Any:
@@ -603,7 +606,7 @@ async def _pause_audio(steps: Steps, d: _Draft, sem: asyncio.Semaphore, timing: 
     """Voz de la pausa: la apertura reutiliza su texto; el resto se redacta con PAUSE_MAX_WORDS."""
     text = d.written
     async with sem:
-        if not d.dec.opening:
+        if not d.dec.opening and not (d.key and config.KEY_PATH == "simple"):
             text = await _checked_write(steps, d.vis, d.dec, PAUSE_MAX_WORDS, timing, "pausa")
             if not text.strip():
                 raise ValueError("frase descartada por el fact check")

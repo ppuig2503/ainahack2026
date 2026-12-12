@@ -29,6 +29,7 @@ from ..config import (EVENT_COMBINE_MIN_IMPORTANCE, EVENT_COMBINE_MIN_WORDS, EVE
                       KEY_MIN_SLOT_SECONDS,
                       KEY_PAUSE_SEARCH_SECONDS, PAUSE_KEY_INTERVAL_SECONDS, PAUSE_MAX_WORDS,
                       PAUSE_MIN_INTERVAL_SECONDS, WORDS_PER_SECOND)
+from .. import config
 from .events import MAX_IMPORTANCE, Event
 
 EPS = 1e-6
@@ -85,7 +86,7 @@ def pick_events(candidates: list[Event], slot: Slot) -> tuple[Event, ...]:
     first = _best(candidates)
     if first is None:
         return ()
-    if first.key:
+    if first.key or config.KEY_PATH == "simple":  # simple: nada se une, cada evento va solo
         return (first,)  # un momento clave va solo: la frase dice exactamente lo que importa
     rest = [e for e in candidates if e is not first and e.importance >= EVENT_COMBINE_MIN_IMPORTANCE]
     second = _best(rest)
@@ -141,12 +142,36 @@ def key_pause_point(speech: list[tuple[float, float]], t: float) -> float:
     return next((b for b in break_points(speech) if t - EPS <= b <= t + KEY_PAUSE_SEARCH_SECONDS), t)
 
 
+def _separate_key_pauses(keys: list[Event], speech: list[tuple[float, float]], last_pause_end: float | None,
+                         taken: list[float]) -> list[Assignment]:
+    """Camino simple: una pausa por momento clave, sin unirlos. Si dos chocan (menos de PAUSE_KEY_INTERVAL_SECONDS)
+    se queda el de mayor importancia (a igualdad, el primero) y el otro se descarta."""
+    chosen: list[tuple[float, Event]] = []
+    for e in sorted(keys, key=lambda x: x.t):
+        at = key_pause_point(speech, e.t)
+        if last_pause_end is not None and at - last_pause_end < PAUSE_KEY_INTERVAL_SECONDS - EPS:
+            continue
+        if chosen and at - chosen[-1][0] < PAUSE_KEY_INTERVAL_SECONDS - EPS:
+            if e.importance <= chosen[-1][1].importance:
+                continue
+            chosen.pop()
+        chosen.append((at, e))
+    out: list[Assignment] = []
+    for at, e in chosen:
+        while any(abs(at - start) < PAUSE_CLASH_SECONDS for start in taken):
+            at = round(at + 2 * PAUSE_CLASH_SECONDS, 3)  # ahí ya habla otro hueco
+        out.append(Assignment(Slot(at, at, pause=True), (e,)))
+    return out
+
+
 def _key_pauses(keys: list[Event], speech: list[tuple[float, float]], last_pause_end: float | None,
                 taken: list[float]) -> list[Assignment]:
     """Una pausa por momento clave sin hueco, con presupuesto propio (una cada PAUSE_KEY_INTERVAL_SECONDS).
 
     Si dos chocan, se unen en una sola pausa (la del segundo, cuando ya se ven los dos resultados).
     """
+    if config.KEY_PATH == "simple":
+        return _separate_key_pauses(keys, speech, last_pause_end, taken)
     groups: list[tuple[float, list[Event]]] = []
     for e in sorted(keys, key=lambda x: x.t):
         at = key_pause_point(speech, e.t)

@@ -37,6 +37,7 @@ class VisionResult(BaseModel):
     on_screen_text: str = ""
     place: str = ""  # lugar en inglés, frase corta
     people: list[str] = []  # etiquetas de aspecto de las personas relevantes del fotograma actual
+    opening_ca: str = ""  # apertura ya en catalán que da la pasada de historia (camino simple), si la hay
     opening_draft: str = ""  # apertura determinista en catalán (de la ambientación de la historia), si la hay
 
 

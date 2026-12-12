@@ -129,6 +129,9 @@ STORY_RUNS: int = _env_int("STORY_RUNS", 2)  # llamadas de historia en paralelo;
 STORY_MATCH_SECONDS: float = 4.0  # dos momentos de llamadas distintas son el mismo si distan menos de esto
 # Gemini determinista en lo posible (historia, eventos y visión): temperatura mínima.
 GEMINI_TEMPERATURE: float = 0.0
+# Camino de los momentos clave: "simple" (la historia ya da la frase en catalán: solo limpieza mecánica,
+# sin etiquetas del reparto, sin unir momentos, sin bucle de fact check) o "full" (el camino largo anterior).
+KEY_PATH: str = _env("KEY_PATH", default="simple").lower()
 KEY_MERGE_SECONDS: float = 10.0  # un momento «start» con otro posterior a menos de esto se funde en él
 KEY_OPENING_SECONDS: float = 3.0  # un momento clave tan al principio ya lo cubre la apertura
 # Una pausa por momento clave solo exige este intervalo desde cualquier otra pausa (el normal es PAUSE_MIN_INTERVAL_SECONDS).
