@@ -142,7 +142,7 @@ class DescriptionPlayer {
     const t = this.video.currentTime;
     if (!this.video.seeking) this.lastTime = t;
     if (this.active && !this.active.pause && !this.active.replay && t >= this.active.segment.end) this.finish(false);
-    if (this.active || !this.settings.enabled) return;
+    if (this.active || !this.settings.enabled || this.hold?.()) return;
     let next;
     for (const s of this.segments.values()) {
       if (this.played.has(s.id) || t >= s.end) continue;

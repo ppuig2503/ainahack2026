@@ -276,10 +276,29 @@ test("A3 · el atajo conmuta el estado de la pestaña, la insignia y el título"
   expect(await badge()).toEqual(["ON", "Descriu: activada"]);
 });
 
-test("A3 · el manifiesto declara la orden toggle con Alt+Mayús+D y el permiso tts", async ({ browserSession }) => {
+test("A3 · la confirmación suena con los ficheros de Matxa de la extensión, no con chrome.tts", async ({ page }) => {
+  const prompt = () => page.evaluate(() => document.documentElement.dataset.descriuPrompt);
+  const count = () => page.evaluate(() => Number(document.documentElement.dataset.descriuPromptCount));
+  await page.keyboard.press("Alt+Shift+D");
+  await expect.poll(prompt).toBe("off");
+  const first = await count();
+  await page.keyboard.press("Alt+Shift+D");
+  await expect.poll(prompt).toBe("on");
+  expect(await count()).toBeGreaterThan(first);
+});
+
+test("A3 · el manifiesto declara la orden toggle, los audios accesibles y los permisos", async ({ browserSession }) => {
   const manifest = await browserSession.worker.evaluate(() => chrome.runtime.getManifest());
   expect(manifest.commands.toggle.suggested_key.default).toBe("Alt+Shift+D");
-  expect(manifest.permissions).toContain("tts");
+  expect(manifest.permissions).toEqual(expect.arrayContaining(["offscreen", "tts"]));
+  const [resource] = manifest.web_accessible_resources;
+  expect(resource.resources).toEqual(["audio/*.mp3"]);
+  expect(resource.matches).toEqual(manifest.content_scripts[0].matches);
+  for (const name of ["on", "off", "noVideo"]) {
+    const response = await browserSession.worker.evaluate(
+      async n => (await fetch(chrome.runtime.getURL(`audio/${n}.mp3`))).status, name);
+    expect(response).toBe(200);
+  }
 });
 
 test("A3 · axe sin infracciones graves en popup y capa", async ({ page, browserSession }) => {

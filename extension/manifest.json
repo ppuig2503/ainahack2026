@@ -7,7 +7,19 @@
   "default_locale": "ca",
   "permissions": [
     "storage",
+    "offscreen",
     "tts"
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "audio/*.mp3"
+      ],
+      "matches": [
+        "https://www.youtube.com/*",
+        "http://localhost:8766/*"
+      ]
+    }
   ],
   "host_permissions": [
     "http://localhost:8000/*"

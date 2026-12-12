@@ -193,6 +193,7 @@
     document.documentElement.append(host);
     live.textContent = "";
     player = new DescriptionPlayer(video, audio, caption, settings, announce);
+    player.hold = () => prompting;
     events = new AbortController();
     const on = (name, fn) => video.addEventListener(name, fn, { signal: events.signal });
     on("seeking", () => {
@@ -268,7 +269,28 @@
     return true;
   }
 
+  // Confirmación hablada (Matxa): volumen fijo, independiente del vídeo; la descripción espera a que acabe.
+  let prompting = false, promptCount = 0;
+  const promptAudio = new Audio();
+  promptAudio.onended = promptAudio.onerror = () => { prompting = false; };
+  function playPrompt(name, volume) {
+    if (!/^\w+$/.test(name)) return Promise.resolve(false);
+    player?.finish(true, false);
+    prompting = true;
+    promptAudio.src = chrome.runtime.getURL(`audio/${name}.mp3`);
+    promptAudio.volume = Math.min(1, Math.max(0, Number(volume) || 1));
+    return promptAudio.play().then(() => {
+      document.documentElement.dataset.descriuPrompt = name;
+      document.documentElement.dataset.descriuPromptCount = String(++promptCount);
+      return true;
+    }, () => { prompting = false; return false; });
+  }
+
   chrome.runtime.onMessage.addListener((m, _sender, reply) => {
+    if (m.command === "playPrompt") {
+      playPrompt(m.name, m.volume).then(ok => reply({ ok }));
+      return true;
+    }
     if (m.command === "setEnabled") reply({ ok: setEnabled(m.enabled === true) });
     else if (m.command === "getStreamStatus") reply({ text: streamStatus });
     else if (m.command) command(m.command);

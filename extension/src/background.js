@@ -19,14 +19,38 @@ function showState(tabId, enabled) {
   void chrome.action.setTitle({ tabId, title: label(enabled ? "titleOn" : "titleOff") }).catch(() => {});
 }
 
-// Confirmación hablada breve; si no hay voz catalana, la voz por defecto.
-function speak(text) {
+// Confirmación hablada con la voz de Matxa (audio/<nombre>.mp3, a -16 LUFS), igual que las descripciones.
+// 1) script de contenido de la pestaña; 2) documento offscreen; 3) chrome.tts como último recurso.
+const PROMPT_VOLUME = 1;
+const PHRASE_IDS = { on: "on", off: "off", noVideo: "noVideo" };
+
+async function playInOffscreen(name) {
+  if (!chrome.offscreen) return false;
+  try {
+    if (!(await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] })).length) {
+      await chrome.offscreen.createDocument({
+        url: "src/offscreen.html", reasons: ["AUDIO_PLAYBACK"], justification: "Confirmació parlada d'activar o desactivar"
+      });
+    }
+    const reply = await chrome.runtime.sendMessage({ target: "offscreen", type: "playPrompt", name, volume: PROMPT_VOLUME });
+    return reply?.ok === true;
+  } catch { return false; }
+}
+
+function speakWithTts(text) {
   if (!chrome.tts) return;
   chrome.tts.stop();
   chrome.tts.speak(text, {
     lang: "ca-ES",
     onEvent: event => { if (event.type === "error") chrome.tts.speak(text, {}); }
   });
+}
+
+async function speak(tabId, name) {
+  const reply = await chrome.tabs.sendMessage(tabId, { command: "playPrompt", name, volume: PROMPT_VOLUME }).catch(() => null);
+  if (reply?.ok) return;
+  if (await playInOffscreen(name)) return;
+  speakWithTts(label(PHRASE_IDS[name]));
 }
 
 async function applyTab(tabId, enabled) {
@@ -44,7 +68,7 @@ async function applyTab(tabId, enabled) {
 async function toggleTab(tabId) {
   const current = (await readTabs())[tabId] === true;
   const result = await applyTab(tabId, !current);
-  speak(label(result.status === "noVideo" ? "noVideo" : result.enabled ? "on" : "off"));
+  await speak(tabId, result.status === "noVideo" ? "noVideo" : result.enabled ? "on" : "off");
   return result;
 }
 
