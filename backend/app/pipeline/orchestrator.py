@@ -53,7 +53,11 @@ from .write import LITERAL_PREFIX, budget_words, rewrite_strict, translate_liter
 
 log = logging.getLogger("descriu.pipeline")
 
-PIPELINE_VERSION = 14  # 14: voz base 1.4, máx. 1.5; filtro de confianza; 13: voz base 1.15 y máximo 1.3 (TTS_BASE_SPEED); 12: ficha de contexto (nombres de personajes de los metadatos) en historia, visión y redacción; 11: 11: camino simple de los momentos clave (frase catalana de la historia, apertura de la historia, sin etiquetas ni uniones); 10: pausas clave en cortes de frase, kind, apertura determinista, reparto de la historia, STORY_RUNS; 9: pasada de historia (momentos clave, ambientación); 8: Gemini mira el vídeo de cada ventana; 7: motor de dos listas (eventos + huecos); 6: nombres de personajes
+PIPELINE_VERSION = 14  # sin ENGINE_V4; con v4, PIPELINE_VERSION_V4 (usa `pipeline_version()`). 14: voz base 1.4, máx. 1.5; filtro de confianza; 13: voz base 1.15 y máximo 1.3 (TTS_BASE_SPEED); 12: ficha de contexto (nombres de personajes de los metadatos) en historia, visión y redacción; 11: 11: camino simple de los momentos clave (frase catalana de la historia, apertura de la historia, sin etiquetas ni uniones); 10: pausas clave en cortes de frase, kind, apertura determinista, reparto de la historia, STORY_RUNS; 9: pasada de historia (momentos clave, ambientación); 8: Gemini mira el vídeo de cada ventana; 7: motor de dos listas (eventos + huecos); 6: nombres de personajes
+# 13 (ENGINE_V4): márgenes de entrada/cola en los huecos, huecos de 1,2 s, 3 palabras/s y etiquetas en huecos
+# cortos, tipo de evento (acción/reacción primero), lugar solo al cambiar de escena, densidad objetivo y
+# cobertura mínima, huecos largos encadenados y Gemini con razonamiento bajo y refuerzo.
+PIPELINE_VERSION_V4 = 16  # 16: main con voz 1.4 y filtro de confianza; 15: apertura sin cortes ni rótulo de cadena; 14: micropausa y filtro de «X parla»; 13: motor v4
 ATTEMPTS = 3
 FIT_EPSILON = 1e-6  # s; tolerancia al comparar duración de audio y hueco
 BACKOFF = 0.5  # s; se duplica en cada reintento (0,5 / 1 / 2)
@@ -180,7 +184,7 @@ def _lock(video_id: str) -> asyncio.Lock:
     return _locks.setdefault(key, asyncio.Lock())
 
 
-async def process(video_path: str | Path, *, min_gap: float = MIN_GAP_SECONDS, offline: bool = False,
+async def process(video_path: str | Path, *, min_gap: float | None = None, offline: bool = False,
                   force: bool = False, steps: Steps | None = None,
                   cache_dir: Path | None = None) -> Manifest:
     """Manifest del vídeo; de la caché si es válido (salvo `force`)."""
@@ -188,9 +192,10 @@ async def process(video_path: str | Path, *, min_gap: float = MIN_GAP_SECONDS, o
     if not video_path.is_file():
         raise FileNotFoundError(video_path)
     steps = steps or default_steps(offline)
+    min_gap = config.min_gap() if min_gap is None else min_gap
     video_id = video_path.stem
     sheet = await asyncio.to_thread(_sheet_for, video_id, video_path, steps, cache_dir)
-    params = {"min_gap": min_gap, "stubbed": steps.stubbed, "pipeline_version": PIPELINE_VERSION,
+    params = {"min_gap": min_gap, "stubbed": steps.stubbed, "pipeline_version": pipeline_version(),
               "engine": engine_mode(steps), "sheet": ctx.sheet_digest(sheet)}
     if not force and (hit := cache.load(video_id, video_path, params, cache_dir)):
         return hit
@@ -293,6 +298,11 @@ def adopt_story_cast(memory: VideoMemory, story: Any) -> None:
         memory.cast, memory.cast_fixed = cast, True
 
 
+def pipeline_version() -> int:
+    """Versión del pipeline vigente (depende de ENGINE_V4, leído en tiempo de ejecución)."""
+    return PIPELINE_VERSION_V4 if config.ENGINE_V4 else PIPELINE_VERSION
+
+
 def engine_mode(steps: Steps) -> str:
     """"events" si está configurado y hay paso de eventos; si no, "gaps" (un hueco, una visión)."""
     return "events" if config.ENGINE_MODE == "events" and steps.events is not None else "gaps"
@@ -327,6 +337,7 @@ async def _process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = 
                         memory: VideoMemory | None = None,
                         speech: list[tuple[float, float]] | None = None,
                         span: tuple[float, float] | None = None, carry: bool = False, story: Any = None,
+                        recent: tuple[float, ...] = (), last_said: float | None = None,
                         ) -> tuple[list[tuple[Gap, str, Any, Decision]], list[dict[str, Any]]]:
     """Visión -> decisión (serie, encadenando `prev`) -> redacción + voz (paralelo) -> modo por encaje.
 
@@ -343,6 +354,8 @@ async def _process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = 
     siguen el camino por hueco. `carry`: quedan eventos para el trozo siguiente (streaming).
     `story` (pipeline/story.py): historia ya calculada; si falta y hay paso `steps.story`, se calcula (o se
     lee de la caché) la primera vez que hace falta y así se comparte entre trozos.
+    `recent` y `last_said` (ENGINE_V4): inicios y fin de las AD ya dichas antes de estos huecos, para la
+    densidad objetivo y la cobertura mínima del motor de eventos.
     """
     memory = memory if memory is not None else VideoMemory()
     out_dir = cache.video_dir(ing.video_id, cache_dir)
@@ -375,7 +388,8 @@ async def _process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = 
     by_start = {g.start: per_gap[i] for i, g in enumerate(classic)}
     if engine:
         e_drafts, e_by_start = await engine.drafts(memory, prev, lines, context, dialogue_on, sem,
-                                                   out_dir / "frames", speech, last_pause_end, carry)
+                                                   out_dir / "frames", speech, last_pause_end, carry,
+                                                   recent=tuple(recent), last_said=last_said)
         drafts += e_drafts
         by_start.update(e_by_start)
         per_gap += [*per_window, *e_by_start.values()]
@@ -653,6 +667,16 @@ def pause_allowed(dec: Decision, start: float, last_pause_end: float | None, key
     return last_pause_end is None or start - last_pause_end >= interval
 
 
+def micro_pause_allowed(d: "_Draft", last_pause_end: float | None) -> bool:
+    """(v4) Micropausa: el audio ya hecho no cabe en el hueco pero es corto e importante; el vídeo se para
+    mientras se dice en vez de descartarlo (ver MICRO_PAUSE_* en config)."""
+    if not config.ENGINE_V4 or d.key or d.dec.opening:
+        return False
+    if d.dec.importance < config.MICRO_PAUSE_MIN_IMPORTANCE or float(d.audio.duration) > config.MICRO_PAUSE_MAX_SECONDS:
+        return False
+    return last_pause_end is None or d.gap.start - last_pause_end >= config.MICRO_PAUSE_INTERVAL_SECONDS
+
+
 async def _pause_audio(steps: Steps, d: _Draft, sem: asyncio.Semaphore, timing: dict[str, float]) -> Any:
     """Voz de la pausa: la apertura reutiliza su texto; el resto se redacta con PAUSE_MAX_WORDS."""
     text = d.written
@@ -680,6 +704,10 @@ async def _assign_modes(drafts: list[_Draft], steps: Steps, sem: asyncio.Semapho
             continue
         if d.fits:
             results.append((d.gap, spoken, d.audio, d.dec.model_copy(update={"mode": "duck"})))
+            continue
+        if micro_pause_allowed(d, last_pause_end):
+            last_pause_end = d.gap.start + float(d.audio.duration)
+            results.append((d.gap, spoken, d.audio, d.dec.model_copy(update={"mode": "pause"})))
             continue
         if not pause_allowed(d.dec, d.gap.start, last_key_end if d.key else last_pause_end, d.key):
             log.info("hueco %.2f s: el audio (%.1f s) no cabe en %.1f s y no se permite pausa: se descarta",
@@ -739,7 +767,7 @@ def _main() -> None:
     p.add_argument("video", type=Path)
     p.add_argument("--offline", action="store_true", help="sin visión/decisión reales (stubs)")
     p.add_argument("--force", action="store_true", help="ignora la caché")
-    p.add_argument("--min-gap", type=float, default=MIN_GAP_SECONDS)
+    p.add_argument("--min-gap", type=float, default=None)
     args = p.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     manifest = asyncio.run(process(args.video, min_gap=args.min_gap, offline=args.offline, force=args.force))

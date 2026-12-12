@@ -190,10 +190,24 @@ NAMES_SYSTEM_EXTRA = (
 
 
 def budget_words(gap: Gap, mode: str) -> int:
-    """Palabras que caben: fijo en pausa; en duck, las que se dicen en el hueco."""
+    """Palabras que caben: fijo en pausa; en duck, las que se dicen en el hueco.
+
+    Con ENGINE_V4 se cuenta a AD_WORDS_PER_SECOND y en huecos cortos (< SHORT_SLOT_SECONDS) se escribe
+    una etiqueta: tope SHORT_SLOT_MAX_WORDS y mínimo 2.
+    """
     if mode == "pause":
         return PAUSE_MAX_WORDS
-    return max(1, math.floor(WORDS_PER_SECOND * gap.duration))
+    if not config.ENGINE_V4:
+        return max(1, math.floor(WORDS_PER_SECOND * gap.duration))
+    words = math.floor(config.AD_WORDS_PER_SECOND * gap.duration)
+    if gap.duration < config.SHORT_SLOT_SECONDS:
+        return max(2, min(words, config.SHORT_SLOT_MAX_WORDS))
+    return max(1, words)
+
+
+def is_label_budget(budget_words: int) -> bool:
+    """(v4) Presupuesto de etiqueta (hueco corto): SHORT_SLOT_MAX_WORDS palabras o menos."""
+    return config.ENGINE_V4 and budget_words <= config.SHORT_SLOT_MAX_WORDS
 
 
 def count_words(text: str) -> int:
@@ -256,25 +270,63 @@ def _scene_line(vision: VisionResult, decision: Decision) -> str:
             "p. ex. «Al carrer, ...», dins del màxim de paraules.\n")
 
 
+V4_STYLE_LINE = ("Frases simples subjecte-verb-complement, en present, sense interpretar ni adjectius de més. "
+                 "Prioritza l'acció o la reacció visible.\n")
+V4_KNOWN_PLACE_LINE = "No diguis on són: el lloc ja és conegut. Explica què fan.\n"
+
+
+def _v4_lines(decision: Decision) -> str:
+    """(v4) Estilo de la AD profesional; el lugar solo se dice al empezar una escena (o en la apertura)."""
+    if not config.ENGINE_V4:
+        return ""
+    known = "" if decision.new_scene or decision.opening else V4_KNOWN_PLACE_LINE
+    return known + V4_STYLE_LINE
+
+
+def _names_line(names: tuple[str, ...]) -> str:
+    return (
+        "\nPersonatges possibles (usa exactament aquests noms en català si la descripció "
+        f"els menciona): {', '.join(names)}. Posa l'article personal correcte («en Goku», "
+        "«la Bulma») només si encaixa. No anomenis ningú que no aparegui a la descripció."
+    )
+
+
+def _label_prompt(vision: VisionResult, decision: Decision, budget_words: int,
+                  names: tuple[str, ...] = ()) -> list[dict]:
+    """(v4) Hueco muy corto: etiqueta de 2-4 palabras (sujeto + verbo en present)."""
+    user = (
+        f"{_cast_line(decision)}"
+        f"Descripció de l'escena (en anglès): {vision.description}\n"
+        f"{_people_lines(vision)}"
+        f"Hi ha molt poc temps: escriu una etiqueta de 2 a {budget_words} paraules, màxim absolut "
+        f"{budget_words}: subjecte + verb en present, sense articles ni farciment, amb el fet més "
+        "concret que es veu. Exemples: «Entra la Laura.», «S'apaga el llum.», «Ell somriu.». "
+        "Mai no diguis que algú parla, diu o conversa: això ja se sent. Usa només fets de la descripció."
+    )
+    system = SYSTEM_PROMPT
+    if names:
+        system += NAMES_SYSTEM_EXTRA
+        user += _names_line(names)
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+
 def build_prompt(vision: VisionResult, decision: Decision,
                  budget_words: int, names: tuple[str, ...] = ()) -> list[dict]:
     """Mensajes para ALIA (el texto en pantalla literal no pasa por aquí)."""
+    if is_label_budget(budget_words):
+        return _label_prompt(vision, decision, budget_words, names)
     target = max(1, budget_words - WRITE_WORD_MARGIN)
     user = (
         f"{_cast_line(decision)}{_dialogue_line(decision)}"
         f"Descripció de l'escena (en anglès): {vision.description}\n"
-        f"{_people_lines(vision)}{_scene_line(vision, decision)}"
+        f"{_people_lines(vision)}{_scene_line(vision, decision)}{_v4_lines(decision)}"
         f"Escriu l'audiodescripció en català amb unes {target} paraules; "
         f"el màxim absolut és {budget_words} paraules. Usa només fets de la descripció."
     )
     system = SYSTEM_PROMPT
     if names:
         system += NAMES_SYSTEM_EXTRA
-        user += (
-            "\nPersonatges possibles (usa exactament aquests noms en català si la descripció "
-            f"els menciona): {', '.join(names)}. Posa l'article personal correcte («en Goku», "
-            "«la Bulma») només si encaixa. No anomenis ningú que no aparegui a la descripció."
-        )
+        user += _names_line(names)
     return [{"role": "system", "content": system},
             {"role": "user", "content": user}]
 
@@ -466,6 +518,8 @@ def _write_opening_from_setting(vision: VisionResult, decision: Decision, budget
 def _write_opening(vision: VisionResult, decision: Decision, budget_words: int) -> str:
     """Apertura: lugar + personas (+ texto en pantalla literal si cabe; si no, solo el texto)."""
     literal = ""
+    if config.ENGINE_V4 and config.KEY_PATH == "simple" and vision.opening_ca.strip():
+        return _v4_opening(vision, budget_words)
     if vision.on_screen_text.strip():
         literal = clean(LITERAL_PREFIX + " " + " ".join(vision.on_screen_text.split()))
         budget_words -= count_words(literal)
@@ -490,6 +544,25 @@ def _write_opening(vision: VisionResult, decision: Decision, budget_words: int) 
     return f"{scene} {literal}".strip()
 
 
+OPENING_V4_SLACK_WORDS = 6  # (v4) la frase de la historia puede pasar del presupuesto esto antes de cortarla
+
+
+def _v4_opening(vision: VisionResult, budget_words: int) -> str:
+    """(v4) Apertura de la historia sin cortes a media frase: el rótulo de cadena (3cat, TV3...) no se lee,
+    el texto en pantalla solo se añade si cabe entero, y la frase se corta por frases enteras o, si es una
+    sola, se deja entera si no pasa de OPENING_V4_SLACK_WORDS palabras del presupuesto."""
+    from .vision import is_ignored_text
+
+    scene = mechanical(vision.opening_ca)
+    on_screen = " ".join(vision.on_screen_text.split())
+    literal = clean(f"{LITERAL_PREFIX} {on_screen}") if on_screen and not is_ignored_text(on_screen) else ""
+    if literal and count_words(scene) + count_words(literal) <= budget_words + OPENING_V4_SLACK_WORDS:
+        return f"{scene} {literal}"
+    if count_words(scene) <= budget_words + OPENING_V4_SLACK_WORDS:
+        return scene
+    return first_sentences_within(scene, budget_words) or scene
+
+
 def write(vision: VisionResult, decision: Decision, budget_words: int, names: tuple[str, ...] = ()) -> str:
     """Redacta la frase en catalán; acorta con reintentos y, si no basta, recorta por frases."""
     if decision.opening:
@@ -510,7 +583,19 @@ def write(vision: VisionResult, decision: Decision, budget_words: int, names: tu
         text = shorten(text, budget_words)
     if count_words(text) > budget_words:
         text = first_sentences_within(text, budget_words) or text
+    if config.ENGINE_V4 and only_talking(text):
+        log.info("write: la frase només diu que algú parla (%s); es descarta", text)
+        return ""
     return apply_names(apply_cast_labels(text, decision.cast), decision.names, decision.new_names)
+
+
+TALK_ONLY = re.compile(r"^\W*(?:\S+\s+){0,4}?(?:parla|parlen|diu|diuen|conversa|conversen|xerra|xerren)"
+                       r"(?:\s+(?:amb|a)\s+\S+(?:\s+\S+)?)?\W*$", re.IGNORECASE)
+
+
+def only_talking(text: str) -> bool:
+    """(v4) ¿La frase solo dice que alguien habla? («Josep Lopes parla.»): sobra, el diálogo ya se oye."""
+    return bool(TALK_ONLY.match(text.strip()))
 
 
 STRICT_REWRITE = (

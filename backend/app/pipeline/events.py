@@ -43,6 +43,41 @@ EVENT_SCHEMA = {
     "required": ["events"],
 }
 
+# Tipo de evento (v4): las acciones y reacciones breves ganan a las descripciones estáticas.
+EVENT_KINDS = ("action", "reaction", "appearance", "place", "object", "text")
+DEFAULT_EVENT_KIND = "action"
+# Regla del prompt de eventos con ENGINE_V4 (como la AD profesional: acciones y reacciones, el lugar solo
+# al cambiar de escena, frases simples).
+KIND_RULE = (
+    "Prefer actions and brief visible reactions (who enters or leaves, what they do, who they look at, a"
+    " visible reaction such as smiling or looking surprised) over static descriptions. Mention the place in"
+    " the description only when the scene or location changes. Each description is one simple"
+    " subject-verb-object sentence, present tense, with no adjectives that are not needed. \"kind\" ="
+    " \"action\" (someone does something, enters, leaves, moves, handles an object), \"reaction\" (a brief"
+    " visible reaction: smiles, looks surprised, turns to look at someone), \"appearance\" (how someone looks"
+    " or is dressed), \"place\" (where the scene is, a new location), \"object\" (a relevant object or"
+    " detail that is shown), \"text\" (on-screen text)."
+)
+
+
+def with_kind(schema: dict[str, Any]) -> dict[str, Any]:
+    """Copia del schema de eventos con el campo `kind` (enum sin "": Gemini no lo admite)."""
+    item = schema["properties"]["events"]["items"]
+    new_item = {**item, "properties": {**item["properties"], "kind": {"type": "string", "enum": list(EVENT_KINDS)}},
+                "required": [*item["required"], "kind"]}
+    return {**schema, "properties": {"events": {**schema["properties"]["events"], "items": new_item}}}
+
+
+def event_schema() -> dict[str, Any]:
+    """Schema vigente: con ENGINE_V4 añade `kind`."""
+    return with_kind(EVENT_SCHEMA) if config.ENGINE_V4 else EVENT_SCHEMA
+
+
+def clean_kind(value: Any) -> str:
+    """Tipo de evento válido; si falta o no es uno de EVENT_KINDS, "action"."""
+    kind = str(value or "").strip().lower()
+    return kind if kind in EVENT_KINDS else DEFAULT_EVENT_KIND
+
 
 @dataclass(frozen=True)
 class Event:
@@ -58,6 +93,7 @@ class Event:
     visible_expressions: tuple[str, ...] = ()  # expresiones/gestos claramente visibles (sin emociones inferidas)
     key: bool = False  # momento clave de la pasada de historia: gana los huecos a los eventos de ventana
     text_ca: str = ""  # momento clave: su frase ya en catalán (de la pasada de historia), si la hay
+    kind: str = DEFAULT_EVENT_KIND  # v4: action, reaction, appearance, place, object o text (ver EVENT_KINDS)
 
     def to_dict(self) -> dict[str, Any]:
         return {**asdict(self), "people": list(self.people),
@@ -67,7 +103,8 @@ class Event:
     def from_dict(cls, d: dict[str, Any]) -> "Event":
         return cls(float(d["t"]), d["description"], d.get("on_screen_text", ""), int(d.get("importance", 0)),
                    d.get("place", ""), tuple(d.get("people", ())), bool(d.get("scene_start", False)),
-                   tuple(d.get("visible_expressions", ())), bool(d.get("key", False)), d.get("text_ca", ""))
+                   tuple(d.get("visible_expressions", ())), bool(d.get("key", False)), d.get("text_ca", ""),
+                   clean_kind(d.get("kind")))
 
 
 def build_events_prompt(window: tuple[float, float], dialogue: str = "") -> str:
@@ -86,6 +123,8 @@ def build_events_prompt(window: tuple[float, float], dialogue: str = "") -> str:
         " if none. Prefer what changes, and report the RESULT of an action (how people look after a change,"
         " what is now in place, where they now are) rather than its start. Never identify anyone."
     )
+    if config.ENGINE_V4:
+        lines.append(KIND_RULE)
     if dialogue.strip():
         lines.append("Dialogue heard in this window, with times, for context only: do not describe people"
                      " talking and do not repeat what the dialogue says:\n" + dialogue.strip())
@@ -116,7 +155,8 @@ def _clean_event(raw: Any, window: tuple[float, float], offset: float = 0.0) -> 
                  _screen_text(raw.get("on_screen_text")),
                  min(max(importance, 0), MAX_IMPORTANCE), " ".join(str(raw.get("place") or "").split()),
                  tuple(" ".join(str(p).split()) for p in people if str(p).strip()),
-                 visible_expressions=tuple(" ".join(str(x).split()) for x in expressions if str(x).strip()))
+                 visible_expressions=tuple(" ".join(str(x).split()) for x in expressions if str(x).strip()),
+                 kind=clean_kind(raw.get("kind")))
 
 
 def _screen_text(value: Any) -> str:
@@ -164,5 +204,5 @@ def describe_events(video: Path, window: tuple[float, float], mids: tuple[float,
         except ClipTooLarge as exc:
             log.info("ventana %.1f-%.1f s: %s; se usa la graella", *window, exc)
     grid = events_grid(Path(video), window, mids, frames_dir)
-    raw = describe_images([grid], build_events_prompt(window, dialogue), response_schema=EVENT_SCHEMA)
+    raw = describe_images([grid], build_events_prompt(window, dialogue), response_schema=event_schema())
     return parse_events(raw, window)

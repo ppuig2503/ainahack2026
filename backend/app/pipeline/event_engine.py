@@ -20,7 +20,7 @@ from ..config import EVENT_WINDOW_SECONDS, KEY_PAUSE_COMBINED_WORDS, PAUSE_MAX_W
 from .decide import MAX_IMPORTANCE, Decision, PrevDescription
 from .dialogue import DialogueLine, lines_in_window
 from .events import Event, format_dialogue
-from .gaps import Gap
+from .gaps import Gap, _main_shot
 from .card import apply_fix
 from .key_simple import key_text
 from .lookback import shot_mids
@@ -28,7 +28,7 @@ from .memory import VideoMemory, same_text
 from .orchestrator import (FIT_EPSILON, Steps, _call, _checked_write, _decide, _Draft, _track_memory, _with_names,
                            _write_speak)
 from .write import budget_words
-from .scheduler_ad import Assignment, Slot, schedule
+from .scheduler_ad import Assignment, Slot, density, schedule, split_long_slots
 from .story import dedupe_against_key
 from .vision import VisionResult
 
@@ -112,7 +112,17 @@ class EventEngine:
         return sorted([*self.opening, *(g for g in self.gaps if self._failed(g))], key=lambda g: g.start)
 
     def slot_gaps(self) -> dict[float, Gap]:
-        return {g.start: g for g in self.gaps if not self._failed(g)}
+        """Un `Gap` por hueco con clave su inicio. Con ENGINE_V4 los largos se parten en subhuecos
+        encadenados (`split_long_slots`); la clave es el inicio del subhueco, como en `_chain`."""
+        parents = [g for g in self.gaps if not self._failed(g)]
+        if not config.ENGINE_V4:
+            return {g.start: g for g in parents}
+        cuts = [s.start for s in self.ing.shots[1:]]
+        out: dict[float, Gap] = {}
+        for slot in split_long_slots([Slot(g.start, g.end) for g in parents], cuts):
+            parent = next(g for g in parents if g.start - 1e-6 <= slot.start < g.end + 1e-6)
+            out[slot.start] = _sub_gap(parent, slot, self.ing.shots)
+        return out
 
     def new_events(self) -> list[Event]:
         """Eventos de las ventanas con respuesta (sin los que cubre la apertura ni los que repiten un
@@ -139,22 +149,33 @@ class EventEngine:
     async def drafts(self, memory: VideoMemory, prev: PrevDescription | None, lines: list[DialogueLine],
                      context: str, dialogue_on: bool, sem: asyncio.Semaphore, frames_dir: Path,
                      speech: list[Window] | None, last_pause_end: float | None,
-                     carry: bool) -> tuple[list[_Draft], dict[float, dict]]:
-        """Planifica, decide en serie y redacta + locuta en paralelo. Devuelve los borradores y tiempos por inicio."""
+                     carry: bool, recent: tuple[float, ...] = (),
+                     last_said: float | None = None) -> tuple[list[_Draft], dict[float, dict]]:
+        """Planifica, decide en serie y redacta + locuta en paralelo. Devuelve los borradores y tiempos por inicio.
+
+        `recent` (inicios de las AD de trozos anteriores) y `last_said` (fin de la última) solo cuentan con
+        ENGINE_V4 (densidad y cobertura); sin `last_said` se toma `prev` o, si no, el inicio del tramo.
+        """
         slot_gaps = self.slot_gaps()
         pending = [Event.from_dict(d) for d in memory.pending]
         events = await self.mark_scenes(memory, pending, self.new_events())
+        if last_said is None:
+            last_said = prev.end if prev else self.span[0]
         plan = schedule(events, [Slot(g.start, g.end) for g in slot_gaps.values()], speech,
-                        last_pause_end=last_pause_end, span_end=self.span[1], carry=carry)
+                        last_pause_end=last_pause_end, span_end=self.span[1], carry=carry,
+                        last_said=last_said, recent=recent)
         memory.pending = [e.to_dict() for e in plan.pending]
         log.info("events: %d eventos -> %d asignaciones, %d pendientes", len(events), len(plan.assignments),
                  len(plan.pending))
-        return await self._chain(plan.assignments, slot_gaps, memory, prev, lines, context, dialogue_on, sem)
+        return await self._chain(plan.assignments, slot_gaps, memory, prev, lines, context, dialogue_on, sem,
+                                 recent, last_said)
 
     async def _chain(self, assignments: list[Assignment], slot_gaps: dict[float, Gap], memory: VideoMemory,
                      prev: PrevDescription | None, lines: list[DialogueLine], context: str,
-                     dialogue_on: bool, sem: asyncio.Semaphore) -> tuple[list[_Draft], dict[float, dict]]:
+                     dialogue_on: bool, sem: asyncio.Semaphore, recent: tuple[float, ...] = (),
+                     last_said: float | None = None) -> tuple[list[_Draft], dict[float, dict]]:
         fallback = [False] * len(assignments)
+        starts = list(recent)  # inicios de las AD ya decididas (densidad, v4)
         events_of = [a.events for a in assignments]
         items: list[tuple[Gap, VisionResult, Any, dict, bool, bool]] = []
         for i, a in enumerate(assignments):
@@ -164,10 +185,14 @@ class EventEngine:
             timing: dict[str, Any] = {"start": gap.start, "end": gap.end}
             key = any(e.key for e in a.events)
             dec = key_decision() if key else await _decide(self.steps, gap, vis, text, prev, timing, fallback, i)
+            if config.ENGINE_V4 and not key:  # antes de la memoria: si se fuerza, el reparto se actualiza
+                dec = _enforce_coverage(dec, a, gap, starts, last_said)
             if not (key and config.KEY_PATH == "simple"):  # el momento clave simple no usa reparto ni nombres
                 dec = await _track_memory(self.steps, memory, vis, dec, timing, i)
                 dec = _with_names(dec, memory, text if dialogue_on else "")
             if dec.describe:
+                starts.append(gap.start)
+                last_said = gap.end
                 dec = dec.model_copy(update={"importance": max(dec.importance, *(e.importance for e in a.events))})
                 prev = PrevDescription(text=vis.description, end=gap.end)
             items.append((gap, vis, dec, timing, a.slot.pause, key))
@@ -188,6 +213,31 @@ class EventEngine:
 
         drafts = [d for d in await asyncio.gather(*(finish(i, it) for i, it in enumerate(items))) if d]
         return drafts, {it[0].start: it[3] for it in items}
+
+
+def _sub_gap(parent: Gap, slot: Slot, shots: list) -> Gap:
+    """`Gap` de un subhueco: el del padre si no se partió; si no, con el plano que más se solapa."""
+    if abs(slot.start - parent.start) < 1e-6 and abs(slot.end - parent.end) < 1e-6:
+        return parent
+    idx = _main_shot(slot.start, slot.end, shots) if shots else parent.shot_index
+    return dataclasses.replace(parent, start=round(slot.start, 3), end=round(slot.end, 3), shot=shots[idx],
+                               shot_index=idx, prev_shot=shots[idx - 1] if idx > 0 else None)
+
+
+def _enforce_coverage(dec: Decision, a: Assignment, gap: Gap, starts: list[float],
+                      last_said: float | None) -> Decision:
+    """(v4) CatDecide ordena pero no deja la pista vacía: si dice que no a un hueco (no pausa) y la densidad
+    es baja con un evento de importancia >= 2, o se lleva COVERAGE_MAX_SILENCE_SECONDS sin AD con uno de
+    importancia >= 1, se describe igualmente (con revisión)."""
+    if dec.describe or a.slot.pause:
+        return dec
+    best = max(e.importance for e in a.events)
+    low_density = density(starts, gap.start) < config.AD_TARGET_PER_MIN and best >= 2
+    silent = (last_said is not None and gap.start - last_said >= config.COVERAGE_MAX_SILENCE_SECONDS - 1e-6
+              and best >= 1)
+    if not (low_density or silent):
+        return dec
+    return dec.model_copy(update={"describe": True, "review": True, "importance": max(dec.importance, best)})
 
 
 def key_decision() -> Decision:

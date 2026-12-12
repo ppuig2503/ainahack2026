@@ -14,6 +14,7 @@ import subprocess
 from pathlib import Path
 from typing import Callable
 
+from .. import config
 from ..clients.gemini import describe_images, describe_video
 from ..config import (EVENTS_PER_WINDOW, EVENTS_TEXT_CHECK_WIDTH, EVENTS_VIDEO_CRF, EVENTS_VIDEO_HEIGHT,
                       EVENTS_VIDEO_MAX_MB)
@@ -101,6 +102,9 @@ def build_video_prompt(window: tuple[float, float], dialogue: str = "") -> str:
         " its start. Never identify anyone. Ignore channel logos, watermarks and bugs (such as \"3cat\","
         " \"Super3\", \"TV3\") as on-screen text."
     )
+    if config.ENGINE_V4:
+        from .events import KIND_RULE
+        lines.append(KIND_RULE)
     if dialogue.strip():
         lines.append("Dialogue heard in this window (the clip has no sound), with absolute times, for context"
                      " only: do not describe people talking and do not repeat what the dialogue says:\n"
@@ -143,8 +147,8 @@ def guard_text(events: list, video: Path, frames_dir: Path,
 
 def describe_events_video(video: Path, window: tuple[float, float], dialogue: str, frames_dir: Path) -> list:
     """Eventos de la ventana viendo su clip (una llamada, más una por texto en pantalla a confirmar)."""
-    from .events import parse_events
+    from .events import parse_events, with_kind
 
     clip = window_clip(Path(video), window, frames_dir.parent / "clips")
-    raw = describe_video(clip.read_bytes(), build_video_prompt(window, dialogue), response_schema=VIDEO_EVENT_SCHEMA)
+    raw = describe_video(clip.read_bytes(), build_video_prompt(window, dialogue), response_schema=with_kind(VIDEO_EVENT_SCHEMA) if config.ENGINE_V4 else VIDEO_EVENT_SCHEMA)
     return guard_text(parse_events(raw, window, offset=window[0]), Path(video), frames_dir)
