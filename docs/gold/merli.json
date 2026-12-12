@@ -1,0 +1,27 @@
+{
+  "video": "merli",
+  "status": "draft, written by Claude, not reviewed by a human",
+  "note": "Resposta de referencia SOLO para puntuar (scripts/score.py); el pipeline nunca la lee.",
+  "items": [
+    {
+      "id": "obertura",
+      "only_opening": true,
+      "description": "Al principi se situa l'espectador: una aula d'institut, amb un professor calb de camisa grisa dret davant de la pissarra verda i alumnes asseguts d'esquena."
+    },
+    {
+      "id": "alumna_jaqueta_cuir",
+      "only_opening": false,
+      "description": "Una alumna de cabell recollit i jaqueta de cuir negra, asseguda al pupitre, es planta davant del professor i el qüestiona; el professor l'assenyala amb el braç."
+    },
+    {
+      "id": "professor_braços_enlaire",
+      "only_opening": false,
+      "description": "Cap al final el professor aixeca els dos braços amb gestos exaltats mentre acaba el seu discurs."
+    },
+    {
+      "id": "alumnes_aplaudeixen",
+      "only_opening": false,
+      "description": "Alguns alumnes somriuen i aplaudeixen al final de la intervenció del professor."
+    }
+  ]
+}

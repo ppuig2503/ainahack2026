@@ -1,0 +1,27 @@
+{
+  "video": "hem-de-parlar-la-familia-del-super3-ytmp4.savetube.vip",
+  "status": "draft, written by Claude, not reviewed by a human",
+  "note": "Resposta de referencia SOLO para puntuar (scripts/score.py); el pipeline nunca la lee.",
+  "items": [
+    {
+      "id": "obertura",
+      "only_opening": true,
+      "description": "Al principi se situa l'espectador: una casa de fusta entre edificis i, a dins, una sala d'estar atapeïda de plantes i dibuixos on un home de cabell llarg ros amb samarreta blava de ratlles i una dona rossa de cua amb vestit de superheroïna taronja i marró juguen a un joc de taula al sofà."
+    },
+    {
+      "id": "entra_dona_rebeca_vermella",
+      "only_opening": false,
+      "description": "Una dona amb ulleres, rebeca vermella i vestit de quadres entra a la sala i s'atura a l'entrada, interrompent la partida."
+    },
+    {
+      "id": "dona_congelada",
+      "only_opening": false,
+      "description": "La dona de la rebeca vermella es queda immòbil, com congelada i difuminada en tons taronges, mentre la superheroïna s'aixeca i parla amb l'home."
+    },
+    {
+      "id": "braços_plegats",
+      "only_opening": false,
+      "description": "Al final la dona de la rebeca vermella i la superheroïna taronja estan dretes, una al costat de l'altra, amb els braços plegats, mirant l'home que gesticula des del sofà."
+    }
+  ]
+}

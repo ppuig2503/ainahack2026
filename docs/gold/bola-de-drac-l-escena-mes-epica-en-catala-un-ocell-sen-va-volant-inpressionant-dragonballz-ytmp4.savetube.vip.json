@@ -1,0 +1,27 @@
+{
+  "video": "bola-de-drac-l-escena-mes-epica-en-catala-un-ocell-sen-va-volant-inpressionant-dragonballz-ytmp4.savetube.vip",
+  "status": "draft, written by Claude, not reviewed by a human",
+  "note": "Resposta de referencia SOLO para puntuar (scripts/score.py); el pipeline nunca la lee.",
+  "items": [
+    {
+      "id": "obertura",
+      "only_opening": true,
+      "description": "Al principi se situa l'espectador: un paisatge desèrtic de roca i sorra, amb Cell (personatge verd amb taques i armadura negra) dret davant del cap tallat d'un androide de cabell taronja, i el Gohan, jove de cabell ros, mirant-ho."
+    },
+    {
+      "id": "cap_aixafat",
+      "only_opening": false,
+      "description": "Cell trepitja i aixafa el cap de l'androide: queden a la sorra peces mecàniques, circuits i taques de sang."
+    },
+    {
+      "id": "ocell",
+      "only_opening": false,
+      "description": "Un ocell blanc/lluminós travessa la imatge i se superposa a la cara del Gohan, reflectint-se també al seu ull."
+    },
+    {
+      "id": "transformacio",
+      "only_opening": false,
+      "description": "El Gohan es transforma: el cabell es torna daurat i punxegut, apareix una aura groga amb llamps al seu voltant, davant de Cell."
+    }
+  ]
+}
