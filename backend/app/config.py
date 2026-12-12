@@ -59,6 +59,13 @@ DECIDE_PAUSE_MIN_CONFIDENCE: float = 0.6
 # Confianza mínima de CatDecide para decir una descripción normal (no clave ni apertura):
 # segmentos no clave con confianza menor no se dicen.
 SAY_MIN_CONFIDENCE: float = 0.85
+# Quién decide si se dice una descripción de evento (experimento):
+#   "both"   importancia de Gemini + densidad para elegir, CatDecide con SAY_MIN_CONFIDENCE para filtrar;
+#   "gemini" solo Gemini: lo que el planificador elige (importancia, tipo, densidad) se dice, sin CatDecide;
+#   "cat"    (por defecto, decisión de Joan) solo CatDecide: el planificador no filtra por importancia (solo ordena) y CatDecide dice sí/no con
+#            confianza >= CAT_MIN_CONFIDENCE, sin la regla de importancia ni la cobertura forzada.
+DECIDE_MODE: str = _env("DECIDE_MODE", default="cat").lower()
+CAT_MIN_CONFIDENCE: float = float(_env("CAT_MIN_CONFIDENCE", default="0.75"))
 # Descripción inicial: un hueco que empieza antes de OPENING_MERGE_SECONDS se convierte en la
 # apertura; si no, se inserta una apertura de OPENING_SPAN_SECONDS en t=0.
 OPENING_MERGE_SECONDS: float = 1.0

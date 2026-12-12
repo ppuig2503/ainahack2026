@@ -20,6 +20,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from backend.app import config
 from backend.app.clients import aina
 from backend.app.clients.aina import DecideAnswer, DecideQuestion
 from backend.app.config import (
@@ -57,6 +58,7 @@ class Decision(BaseModel):
     dialogue: str = ""  # diálogo de la ventana del hueco (para no repetirlo)
     names: dict[str, str] = {}  # etiqueta -> nombre activo (solo con evidencia suficiente)
     new_names: list[str] = []  # nombres que se presentan ahora (llevan también el aspecto)
+    name_genders: dict[str, str] = {}  # nombre -> "m"/"f" (de la pasada de historia)
     key: bool = False  # momento clave de la historia: si el fact check falla se reintenta sin etiquetas
 
 
@@ -156,8 +158,15 @@ def apply_rules(answers: dict[str, DecideAnswer], gap: Gap,
     importance = int(answers["importancia"]["choice"])
     review = not _is_sure(answers["aporta"])
     confidence = answers["aporta"]["confidence"]
-    describe = _should_describe(answers["aporta"], importance, gap, prev)
-    if describe and confidence < SAY_MIN_CONFIDENCE:
+    if config.DECIDE_MODE == "cat":  # solo CatDecide: «aporta» con su confianza, sin la regla de importancia
+        describe = answers["aporta"]["choice"] == "true" and (
+            answers["aporta"]["decided"] or confidence >= config.CAT_MIN_CONFIDENCE)
+        if not describe:
+            log.info("cat: descartada (%s, confiança %.2f) a %.2f-%.2f s: %s", answers["aporta"]["choice"],
+                     confidence, gap.start, gap.end, description)
+    else:
+        describe = _should_describe(answers["aporta"], importance, gap, prev)
+    if describe and config.DECIDE_MODE != "cat" and confidence < SAY_MIN_CONFIDENCE:
         log.info("descripció descartada per confiança %.2f < %.2f a %.2f-%.2f s: %s",
                  confidence, SAY_MIN_CONFIDENCE, gap.start, gap.end, description)
         describe = False

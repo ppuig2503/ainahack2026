@@ -44,7 +44,7 @@ EVENT_SCHEMA = {
 }
 
 # Tipo de evento (v4): las acciones y reacciones breves ganan a las descripciones estáticas.
-EVENT_KINDS = ("action", "reaction", "appearance", "place", "object", "text")
+EVENT_KINDS = ("action", "reaction", "appearance", "place", "object", "text", "entrance")
 DEFAULT_EVENT_KIND = "action"
 # Regla del prompt de eventos con ENGINE_V4 (como la AD profesional: acciones y reacciones, el lugar solo
 # al cambiar de escena, frases simples).
@@ -56,7 +56,10 @@ KIND_RULE = (
     " \"action\" (someone does something, enters, leaves, moves, handles an object), \"reaction\" (a brief"
     " visible reaction: smiles, looks surprised, turns to look at someone), \"appearance\" (how someone looks"
     " or is dressed), \"place\" (where the scene is, a new location), \"object\" (a relevant object or"
-    " detail that is shown), \"text\" (on-screen text)."
+    " detail that is shown), \"text\" (on-screen text), \"entrance\" (a person NOT seen before in the video"
+    " appears: walks in through a door, arrives, or a cut reveals new people; the description says who appears"
+    " and how: from where or through what, and how they look (clothes, hair, what they carry), and that"
+    " person goes in \"people\"; never mark as entrance someone listed as already introduced)."
 )
 
 
@@ -93,7 +96,8 @@ class Event:
     visible_expressions: tuple[str, ...] = ()  # expresiones/gestos claramente visibles (sin emociones inferidas)
     key: bool = False  # momento clave de la pasada de historia: gana los huecos a los eventos de ventana
     text_ca: str = ""  # momento clave: su frase ya en catalán (de la pasada de historia), si la hay
-    kind: str = DEFAULT_EVENT_KIND  # v4: action, reaction, appearance, place, object o text (ver EVENT_KINDS)
+    kind: str = DEFAULT_EVENT_KIND  # v4: action, reaction, appearance, place, object, text o entrance (ver EVENT_KINDS)
+    gemini_importance: int = -1  # importancia que dio Gemini antes de subir una entrada a >= 2 (-1: la misma)
 
     def to_dict(self) -> dict[str, Any]:
         return {**asdict(self), "people": list(self.people),
@@ -104,7 +108,7 @@ class Event:
         return cls(float(d["t"]), d["description"], d.get("on_screen_text", ""), int(d.get("importance", 0)),
                    d.get("place", ""), tuple(d.get("people", ())), bool(d.get("scene_start", False)),
                    tuple(d.get("visible_expressions", ())), bool(d.get("key", False)), d.get("text_ca", ""),
-                   clean_kind(d.get("kind")))
+                   clean_kind(d.get("kind")), int(d.get("gemini_importance", -1)))
 
 
 def build_events_prompt(window: tuple[float, float], dialogue: str = "") -> str:
@@ -151,12 +155,15 @@ def _clean_event(raw: Any, window: tuple[float, float], offset: float = 0.0) -> 
         return None
     people = raw.get("people") or []
     expressions = raw.get("visible_expressions") or []
+    kind = clean_kind(raw.get("kind"))
+    given = min(max(importance, 0), MAX_IMPORTANCE)
+    importance = max(given, 2) if kind == "entrance" else given  # una entrada nueva siempre ayuda a seguir
     return Event(round(min(max(t, window[0]), window[1]), 3), description,
                  _screen_text(raw.get("on_screen_text")),
-                 min(max(importance, 0), MAX_IMPORTANCE), " ".join(str(raw.get("place") or "").split()),
+                 importance, " ".join(str(raw.get("place") or "").split()),
                  tuple(" ".join(str(p).split()) for p in people if str(p).strip()),
                  visible_expressions=tuple(" ".join(str(x).split()) for x in expressions if str(x).strip()),
-                 kind=clean_kind(raw.get("kind")))
+                 kind=kind, gemini_importance=given if given != importance else -1)
 
 
 def _screen_text(value: Any) -> str:

@@ -315,7 +315,7 @@ def fix_names(text: str, sheet: VideoSheet | None, introduced: Iterable[str] = (
     forms: dict[str, Character] = {}
     for c in chars:
         full = (c.name_ca or c.name).strip()
-        for f in (full, c.short_ca.strip()):
+        for f in (full, c.short_ca.strip(), c.name.strip()):  # también el nombre original («Josep Lopes»)
             if f:
                 forms.setdefault(f.casefold(), c)
     alt = "|".join(re.escape(f) for f in sorted(forms, key=len, reverse=True))

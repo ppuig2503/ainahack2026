@@ -13,6 +13,7 @@ from backend.app import config  # noqa: E402
 def _engine_v3(monkeypatch):
     """Por defecto, ENGINE_V4=False (comportamiento exacto de engine-v3)."""
     monkeypatch.setattr(config, "ENGINE_V4", False)
+    monkeypatch.setattr(config, "DECIDE_MODE", "both")  # los tests prueban la decisión combinada salvo que digan otra
 
 
 @pytest.fixture

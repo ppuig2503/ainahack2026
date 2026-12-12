@@ -24,10 +24,10 @@ from .gaps import Gap, _main_shot
 from .card import apply_fix
 from .key_simple import key_text
 from .lookback import shot_mids
-from .memory import VideoMemory, same_text
-from .orchestrator import (FIT_EPSILON, Steps, _call, _checked_write, _decide, _Draft, _track_memory, _with_names,
-                           _write_speak)
-from .write import budget_words
+from .memory import VideoMemory, add_introduced, same_text
+from .orchestrator import (FIT_EPSILON, Steps, _call, _checked_write, _decide, _Draft, _track_memory, _update_cast,
+                           _with_names, _write_speak)
+from .write import budget_words, personalize
 from .scheduler_ad import Assignment, Slot, density, schedule, split_long_slots
 from .story import dedupe_against_key
 from .vision import VisionResult
@@ -61,6 +61,27 @@ def _sentence(e: Event) -> str:
     if e.visible_expressions:
         text += f" Visible: {', '.join(e.visible_expressions)}."
     return text
+
+
+def _fold(text: str) -> str:
+    return " ".join(text.casefold().split())
+
+
+def downgrade_introduced(events: list[Event], memory: VideoMemory) -> list[Event]:
+    """Una persona se presenta una sola vez: la entrada («entrance») cuyas personas ya están presentadas
+    (memory.introduced_people, memory.introduced o una presentada antes en esta misma lista) pasa a "action".
+
+    La importancia vuelve a la que dio Gemini (`gemini_importance`; la subida a >= 2 era por ser una entrada)."""
+    known = {_fold(x) for x in [*memory.introduced_people, *memory.introduced]}
+    out: list[Event] = []
+    for e in sorted(events, key=lambda e: e.t):
+        if e.kind == "entrance" and e.people and all(_fold(p) in known for p in e.people):
+            given = e.gemini_importance if e.gemini_importance >= 0 else e.importance
+            e = dataclasses.replace(e, kind="action", importance=given, gemini_importance=-1)
+        elif e.kind == "entrance":
+            known.update(_fold(p) for p in e.people)
+        out.append(e)
+    return out
 
 
 def pause_gap(ing: Any, at: float, events: tuple[Event, ...]) -> Gap:
@@ -158,7 +179,7 @@ class EventEngine:
         """
         slot_gaps = self.slot_gaps()
         pending = [Event.from_dict(d) for d in memory.pending]
-        events = await self.mark_scenes(memory, pending, self.new_events())
+        events = downgrade_introduced(await self.mark_scenes(memory, pending, self.new_events()), memory)
         if last_said is None:
             last_said = prev.end if prev else self.span[0]
         plan = schedule(events, [Slot(g.start, g.end) for g in slot_gaps.values()], speech,
@@ -169,6 +190,21 @@ class EventEngine:
                  len(plan.pending))
         return await self._chain(plan.assignments, slot_gaps, memory, prev, lines, context, dialogue_on, sem,
                                  recent, last_said)
+
+    async def _introduce(self, dec: Decision, a: Assignment, memory: VideoMemory, timing: dict[str, float],
+                         i: int) -> Decision:
+        """Si se describe una entrada de personaje: sus personas pasan a presentadas y las nuevas (aunque el
+        reparto venga de la historia) entran en el reparto con una etiqueta fija que se reutilizará."""
+        people = list(dict.fromkeys(p for e in a.events if e.kind == "entrance" for p in e.people))
+        if not (dec.describe and people):
+            return dec
+        add_introduced(memory, *people)
+        cast = {_fold(c) for c in memory.cast}
+        new = [p for p in people if _fold(p) not in cast]
+        if new:
+            await _update_cast(self.steps, memory, VisionResult(description="", people=new), timing, force=True)
+            dec = dec.model_copy(update={"cast": list(memory.cast)})
+        return dec
 
     async def _chain(self, assignments: list[Assignment], slot_gaps: dict[float, Gap], memory: VideoMemory,
                      prev: PrevDescription | None, lines: list[DialogueLine], context: str,
@@ -184,12 +220,20 @@ class EventEngine:
             text = lines_in_window(lines, *_dialogue_window(gap)) if dialogue_on else context
             timing: dict[str, Any] = {"start": gap.start, "end": gap.end}
             key = any(e.key for e in a.events)
-            dec = key_decision() if key else await _decide(self.steps, gap, vis, text, prev, timing, fallback, i)
-            if config.ENGINE_V4 and not key:  # antes de la memoria: si se fuerza, el reparto se actualiza
+            if key:
+                dec = key_decision()
+            elif config.DECIDE_MODE == "gemini":  # solo Gemini: lo elegido por el planificador se dice
+                dec = gemini_decision(a)
+            else:
+                dec = await _decide(self.steps, gap, vis, text, prev, timing, fallback, i)
+            if config.ENGINE_V4 and not key and config.DECIDE_MODE == "both":  # antes de la memoria: si se fuerza, el reparto se actualiza
                 dec = _enforce_coverage(dec, a, gap, starts, last_said)
-            if not (key and config.KEY_PATH == "simple"):  # el momento clave simple no usa reparto ni nombres
+            if not (key and config.KEY_PATH == "simple"):  # el momento clave simple no pasa por decisión de reparto
                 dec = await _track_memory(self.steps, memory, vis, dec, timing, i)
-                dec = _with_names(dec, memory, text if dialogue_on else "")
+                dec = await self._introduce(dec, a, memory, timing, i)
+            else:  # solo etiquetas y nombres del reparto (sin llamadas): se aplican a la frase de la historia
+                dec = dec.model_copy(update={"cast": list(memory.cast)})
+            dec = _with_names(dec, memory, text if dialogue_on else "")
             if dec.describe:
                 starts.append(gap.start)
                 last_said = gap.end
@@ -240,6 +284,12 @@ def _enforce_coverage(dec: Decision, a: Assignment, gap: Gap, starts: list[float
     return dec.model_copy(update={"describe": True, "review": True, "importance": max(dec.importance, best)})
 
 
+def gemini_decision(a: Assignment) -> Decision:
+    """DECIDE_MODE="gemini": sin CatDecide; se describe con la importancia de Gemini (el modo lo fija el encaje)."""
+    return Decision(describe=True, importance=max(e.importance for e in a.events), review=False, confidence=1.0,
+                    tipo="accio", mode="duck")
+
+
 def key_decision() -> Decision:
     """Un momento clave de la historia siempre se describe: no pasa por CatDecide."""
     return Decision(describe=True, importance=MAX_IMPORTANCE, review=False, confidence=1.0, tipo="escena",
@@ -280,7 +330,8 @@ async def _speak_key(steps: Steps, gap: Gap, vis: VisionResult, dec: Decision, t
     """Camino simple: la frase del momento clave sale de `key_text` y se locuta (hueco: duck; pausa: sin límite)."""
     budget = PAUSE_MAX_WORDS if pause else budget_words(gap, "duck")
     try:
-        text = apply_fix(await key_text(steps, event, budget, timing, _call))
+        text = await key_text(steps, event, budget, timing, _call)
+        text = apply_fix(personalize(text, dec, vis.people, force=True) if text.strip() else text)
         if not text.strip():
             return None
         audio = await _call("speak", steps.speak, text, None if pause else gap.duration, timing=timing)

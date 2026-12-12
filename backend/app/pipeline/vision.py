@@ -117,7 +117,11 @@ AD_PRINCIPLES = (
 
 
 NAME_RULE = ("Name a listed character ONLY when they clearly match the listed appearance; otherwise describe"
-             ' them visually such as "a woman" or "a man with a hat". Never name anyone not in the list.')
+             " them with a DISTINCTIVE description (clothes, hair, colours, what they carry), never just"
+             ' "a man", "a woman", "a person" or "someone". Never name anyone not in the list.')
+PEOPLE_RULE = ("Never identify people by their face; refer to each person with a DISTINCTIVE description"
+               " (clothes, hair, colours, what they carry), never just \"a man\", \"a woman\", \"a person\""
+               " or \"someone\"; if the person is in the people list (when given), use that exact label or name.")
 
 
 def base_rules(sheet_hint: str = "") -> list[str]:
@@ -127,6 +131,9 @@ def base_rules(sheet_hint: str = "") -> list[str]:
     if hint:  # con ficha: se puede nombrar a los personajes listados
         rules[4] = NAME_RULE
         rules.append(hint)
+    people = ACTIVE.get().people.strip()
+    if people:
+        rules.append(people)
     return rules
 
 
@@ -137,8 +144,7 @@ def _plain_rules() -> list[str]:
         "Describe objectively and briefly (1-2 sentences) what is visible"
         " and what changed, in present tense.",
         "Do not interpret emotions or intentions and do not anticipate what happens next.",
-        "Never identify or name people by their face; use neutral descriptions"
-        ' such as "a woman" or "a man with a hat".',
+        PEOPLE_RULE,
         "Copy into on_screen_text ONLY prominent text meant to be read by the"
         " viewer (title cards, credits, captions, large signs or screens that"
         " are the focus of the shot), verbatim and only complete, fully legible"

@@ -43,7 +43,7 @@ from .events import MAX_IMPORTANCE, Event
 EPS = 1e-6
 DENSITY_WINDOW_SECONDS = 60.0  # ventana móvil de la densidad (AD por minuto)
 # Desempate por tipo de evento (v4): acciones y reacciones primero; aspecto y lugar, lo último.
-KIND_RANK = {"action": 2, "reaction": 2, "text": 1, "object": 1, "appearance": 0, "place": 0}
+KIND_RANK = {"entrance": 3, "action": 2, "reaction": 2, "text": 1, "object": 1, "appearance": 0, "place": 0}
 PAUSE_CLASH_SECONDS = 0.05  # una pausa no puede empezar donde ya empieza otro segmento
 
 
@@ -111,22 +111,24 @@ def _split_points(slot: Slot, shot_starts: list[float]) -> list[float]:
 
 def _low_ok(e: Event, slot: Slot) -> bool:
     """¿Cabe un evento de importancia 1 en este hueco? (v4: una acción/reacción ya en huecos de 2 s)."""
-    if config.ENGINE_V4 and e.kind in ("action", "reaction"):
+    if config.ENGINE_V4 and e.kind in ("action", "reaction", "entrance"):
         return slot.duration >= config.EVENT_LOW_SLOT_ACTION_SECONDS - EPS
     return slot.duration >= EVENT_LOW_SLOT_SECONDS - EPS
 
 
 def _eligible(e: Event, slot: Slot, cutoff: float, relax: bool = False, strict: bool = False) -> bool:
     """`relax` (v4, densidad baja o mucho rato sin AD): la importancia 1 entra en cualquier hueco;
-    `strict` (v4, densidad máxima): solo importancia >= 2 o momentos clave."""
-    if e.importance <= 0 or (e.t < cutoff - EPS and not e.key):
+    `strict` (v4, densidad máxima): solo importancia >= 2 o momentos clave.
+    Con DECIDE_MODE="cat" la importancia no filtra (solo ordena): decide CatDecide."""
+    cat = config.DECIDE_MODE == "cat"
+    if (e.importance <= 0 and not cat) or (e.t < cutoff - EPS and not e.key):
         return False
     if e.key and slot.duration < KEY_MIN_SLOT_SECONDS - EPS:
         return False  # su frase no cabría: pausa en un corte de frase
     max_age = KEY_MAX_AGE_SECONDS if e.key else EVENT_MAX_AGE
     if e.t > slot.end + EPS or e.t < slot.start - max_age - EPS:
         return False
-    if e.importance >= 2:
+    if e.importance >= 2 or cat:
         return True
     if strict:
         return e.key

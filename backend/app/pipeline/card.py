@@ -18,6 +18,7 @@ class Card:
     names: tuple[str, ...] = ()
     fix: Callable[[str], str] | None = None
     digest: str = ""
+    people: str = ""  # reparto del vídeo para Gemini (memory.people_hint); no entra en `digest`
 
 
 ACTIVE: ContextVar[Card] = ContextVar("descriu_card", default=Card())

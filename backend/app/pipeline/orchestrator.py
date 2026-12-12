@@ -17,6 +17,7 @@ Uso:  python -m backend.app.pipeline.orchestrator data/videos/merli.mp4 [--offli
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import functools
 import hashlib
 import json
@@ -44,8 +45,8 @@ from .dialogue import (DialogueLine, dialogue_regions, lines_in_window, lines_ov
 from .gaps import Gap, detect_speech, find_gaps
 from .ingest import ingest, probe_duration
 from .lookback import add_lookback
-from .memory import (VideoMemory, merge_cast, places_differ, record_evidence, remember_lines,
-                     remember_seen, same_text)
+from .memory import (VideoMemory, add_introduced, mark_introduced, merge_cast, people_hint, places_differ,
+                     record_evidence, remember_said, repeats, remember_lines, remember_seen, same_text)
 from .names import BINDING_KINDS, NameMention
 from .opening import add_opening, opening_decision, with_setting
 from .vision import VisionResult
@@ -53,11 +54,11 @@ from .write import LITERAL_PREFIX, budget_words, rewrite_strict, translate_liter
 
 log = logging.getLogger("descriu.pipeline")
 
-PIPELINE_VERSION = 14  # sin ENGINE_V4; con v4, PIPELINE_VERSION_V4 (usa `pipeline_version()`). 14: voz base 1.4, máx. 1.5; filtro de confianza; 13: voz base 1.15 y máximo 1.3 (TTS_BASE_SPEED); 12: ficha de contexto (nombres de personajes de los metadatos) en historia, visión y redacción; 11: 11: camino simple de los momentos clave (frase catalana de la historia, apertura de la historia, sin etiquetas ni uniones); 10: pausas clave en cortes de frase, kind, apertura determinista, reparto de la historia, STORY_RUNS; 9: pasada de historia (momentos clave, ambientación); 8: Gemini mira el vídeo de cada ventana; 7: motor de dos listas (eventos + huecos); 6: nombres de personajes
+PIPELINE_VERSION = 17  # sin ENGINE_V4; con v4, PIPELINE_VERSION_V4 (usa `pipeline_version()`). 17: antirrepetición; 16: nombres estables entre bloques; 15: personajes (entradas, nombres de la historia, etiquetas fijas); 14: voz base 1.4, máx. 1.5; filtro de confianza; 13: voz base 1.15 y máximo 1.3 (TTS_BASE_SPEED); 12: ficha de contexto (nombres de personajes de los metadatos) en historia, visión y redacción; 11: 11: camino simple de los momentos clave (frase catalana de la historia, apertura de la historia, sin etiquetas ni uniones); 10: pausas clave en cortes de frase, kind, apertura determinista, reparto de la historia, STORY_RUNS; 9: pasada de historia (momentos clave, ambientación); 8: Gemini mira el vídeo de cada ventana; 7: motor de dos listas (eventos + huecos); 6: nombres de personajes
 # 13 (ENGINE_V4): márgenes de entrada/cola en los huecos, huecos de 1,2 s, 3 palabras/s y etiquetas en huecos
 # cortos, tipo de evento (acción/reacción primero), lugar solo al cambiar de escena, densidad objetivo y
 # cobertura mínima, huecos largos encadenados y Gemini con razonamiento bajo y refuerzo.
-PIPELINE_VERSION_V4 = 16  # 16: main con voz 1.4 y filtro de confianza; 15: apertura sin cortes ni rótulo de cadena; 14: micropausa y filtro de «X parla»; 13: motor v4
+PIPELINE_VERSION_V4 = 19  # 19: antirrepetición; 18: nombres estables entre bloques; 17: personajes (entradas, nombres de la historia, etiquetas fijas); 16: main con voz 1.4 y filtro de confianza; 15: apertura sin cortes ni rótulo de cadena; 14: micropausa y filtro de «X parla»; 13: motor v4
 ATTEMPTS = 3
 FIT_EPSILON = 1e-6  # s; tolerancia al comparar duración de audio y hueco
 BACKOFF = 0.5  # s; se duplica en cada reintento (0,5 / 1 / 2)
@@ -296,6 +297,14 @@ def adopt_story_cast(memory: VideoMemory, story: Any) -> None:
     cast = list(getattr(story, "cast", None) or [])
     if cast:
         memory.cast, memory.cast_fixed = cast, True
+    spelling = {" ".join(c.casefold().split()): c for c in memory.cast}
+    for label, name, gender in list(getattr(story, "names", None) or []):
+        known = spelling.get(" ".join(label.casefold().split()))
+        if known is None:
+            continue
+        memory.names[known] = name
+        if gender in ("m", "f"):
+            memory.name_genders[name] = gender
 
 
 def pipeline_version() -> int:
@@ -378,6 +387,21 @@ async def _process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = 
             story = await get_story(ing, steps, speech, span, out_dir, sem, story_progressive)
         engine = EventEngine(ing, steps, gaps, span, story)
     adopt_story_cast(memory, story)
+    token = ACTIVE.set(dataclasses.replace(ACTIVE.get(), people=people_hint(memory)))
+    try:
+        return await _drafts_and_modes(ing, gaps, steps, context, prev, sem, out_dir, memory, speech, span, carry,
+                                       story, engine, dialogue_on, last_pause_end, recent, last_said)
+    finally:
+        ACTIVE.reset(token)
+
+
+async def _drafts_and_modes(ing: Any, gaps: list[Gap], steps: Steps, context: str, prev: PrevDescription | None,
+                            sem: asyncio.Semaphore, out_dir: Path, memory: VideoMemory,
+                            speech: list[tuple[float, float]] | None, span: tuple[float, float] | None,
+                            carry: bool, story: Any, engine: Any, dialogue_on: bool,
+                            last_pause_end: float | None, recent: tuple[float, ...], last_said: float | None,
+                            ) -> tuple[list[tuple[Gap, str, Any, Decision]], list[dict[str, Any]]]:
+    """Resto de `_process_gaps` con el reparto (`people_hint`) ya en la ficha activa."""
     lines = await _load_dialogue(ing, gaps, steps, speech, sem, out_dir, span,
                                  engine.windows if engine else [])
     per_window: list[dict[str, Any]] = []
@@ -388,15 +412,47 @@ async def _process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = 
     drafts, per_gap = await _gap_drafts(ing, classic, steps, context, prev, sem, out_dir, memory, lines,
                                         dialogue_on, span, story)
     by_start = {g.start: per_gap[i] for i, g in enumerate(classic)}
+    _mark_drafts_introduced(memory, drafts, story)
     if engine:
         e_drafts, e_by_start = await engine.drafts(memory, prev, lines, context, dialogue_on, sem,
                                                    out_dir / "frames", speech, last_pause_end, carry,
                                                    recent=tuple(recent), last_said=last_said)
         drafts += e_drafts
+        _mark_drafts_introduced(memory, e_drafts, story)
         by_start.update(e_by_start)
         per_gap += [*per_window, *e_by_start.values()]
+    if config.ENGINE_V4:  # antirrepetición (v4)
+        drafts = _drop_repeats(memory, drafts)
     results = await _assign_modes(drafts, steps, sem, per_gap_by_start=by_start, last_pause_end=last_pause_end)
+    for gap, text, _audio, dec in sorted(results, key=lambda r: r[0].start) if config.ENGINE_V4 else ():
+        remember_said(memory, text, dec.opening or dec.new_scene)
     return results, per_gap
+
+
+def _drop_repeats(memory: VideoMemory, drafts: list["_Draft"]) -> list["_Draft"]:
+    """Antirrepetición: en orden de tiempo, descarta la frase que repite algo ya dicho en la escena (también en
+    trozos anteriores, por la memoria). La apertura y un cambio de escena no se descartan."""
+    said = list(memory.said)
+    kept: list[_Draft] = []
+    for d in sorted(drafts, key=lambda d: d.gap.start):
+        text = (getattr(d.audio, "text", None) or d.written).strip()
+        if d.dec.opening or d.dec.new_scene:
+            said = [text]
+        elif (old := repeats(text, said)) is not None:
+            log.info("antirrepetición: se descarta %r (ya dicho: %r)", text, old)
+            continue
+        else:
+            said.append(text)
+        kept.append(d)
+    return kept
+
+
+def _mark_drafts_introduced(memory: VideoMemory, drafts: list["_Draft"], story: Any) -> None:
+    """Marca como presentadas las personas de los textos finales y, si se dijo la apertura, las de su ambientación."""
+    mark_introduced(memory, [d.written for d in drafts])
+    setting = getattr(story, "setting", None)
+    if setting is not None and any(d.dec.opening for d in drafts):
+        add_introduced(memory, *setting.people)
 
 
 async def _gap_drafts(ing: Any, gaps: list[Gap], steps: Steps, context: str, prev: PrevDescription | None,
@@ -479,10 +535,12 @@ async def _scene_changed(steps: Steps, memory: VideoMemory, vis: VisionResult,
 
 
 async def _update_cast(steps: Steps, memory: VideoMemory, vis: VisionResult,
-                       timing: dict[str, float]) -> None:
-    """Añade al reparto las personas nunca vistas (una llamada a ALIA solo si hay alguna)."""
+                       timing: dict[str, float], force: bool = False) -> None:
+    """Añade al reparto las personas nunca vistas (una llamada a ALIA solo si hay alguna).
+
+    `force` ignora `cast_fixed`: una entrada de personaje nueva entra en el reparto aunque venga de la historia."""
     new = [p for p in vis.people if p not in memory.seen]
-    if memory.cast_fixed or not new or steps.merge_cast is None:
+    if (memory.cast_fixed and not force) or not new or steps.merge_cast is None:
         return
     try:
         memory.cast = await _call("write", steps.merge_cast, list(memory.cast), new, timing=timing)
@@ -562,7 +620,9 @@ def _with_names(dec: Decision, memory: VideoMemory, dialogue: str) -> Decision:
     new = [n for n in names.values() if n not in memory.introduced]
     if dec.describe:
         memory.introduced = [*memory.introduced, *new]
-    return dec.model_copy(update={"dialogue": dialogue, "names": names, "new_names": new if dec.describe else []})
+    genders = {n: g for n, g in memory.name_genders.items() if n in names.values()}
+    return dec.model_copy(update={"dialogue": dialogue, "names": names, "new_names": new if dec.describe else [],
+                                  "name_genders": genders})
 
 
 @dataclass

@@ -51,12 +51,12 @@ def test_gaps_v3_unchanged():
 
 def test_min_gap_and_version(v4):
     from backend.app.pipeline.orchestrator import pipeline_version
-    assert config.min_gap() == 1.2 and pipeline_version() == 16
+    assert config.min_gap() == 1.2 and pipeline_version() == 19
 
 
 def test_min_gap_and_version_v3():
     from backend.app.pipeline.orchestrator import pipeline_version
-    assert config.min_gap() == 2.0 and pipeline_version() == 14
+    assert config.min_gap() == 2.0 and pipeline_version() == 17
 
 
 # --- 2. presupuesto a 3 palabras/s y etiqueta en huecos cortos -----------------------------
@@ -125,7 +125,7 @@ def test_no_style_lines_in_v3():
 
 def test_story_prompt_rule(v4):
     from backend.app.pipeline import story
-    assert story.V4_TEXT_CA_RULE in story.build_story_prompt((0.0, 30.0)) and story.story_version() == 5
+    assert story.V4_TEXT_CA_RULE in story.build_story_prompt((0.0, 30.0)) and story.story_version() == 7
 
 
 # --- 3. tipo de evento ---------------------------------------------------------------------

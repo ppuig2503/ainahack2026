@@ -240,7 +240,9 @@ def params(prep: Prepared, steps: Steps, min_gap: float) -> dict[str, Any]:
     return _norm({"video": cache.fingerprint(prep.video_path), "min_gap": min_gap, "stubbed": steps.stubbed,
                   "pipeline_version": pipeline_version(), "engine": engine_mode(steps), "chunk_seconds": prep.chunk_seconds,
                   "context": bool(prep.context), "dialogue": prep.speech is not None,
-                  "sheet": ctx.sheet_digest(prep.sheet), **({"engine_v4": True} if config.ENGINE_V4 else {})})
+                  "sheet": ctx.sheet_digest(prep.sheet), **({"engine_v4": True} if config.ENGINE_V4 else {}),
+                  **({"decide_mode": config.DECIDE_MODE, "cat_min": config.CAT_MIN_CONFIDENCE}
+                     if config.DECIDE_MODE != "both" else {})})
 
 
 # --- trozos --------------------------------------------------------------------
