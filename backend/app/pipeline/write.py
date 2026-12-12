@@ -518,6 +518,8 @@ def _write_opening_from_setting(vision: VisionResult, decision: Decision, budget
 def _write_opening(vision: VisionResult, decision: Decision, budget_words: int) -> str:
     """Apertura: lugar + personas (+ texto en pantalla literal si cabe; si no, solo el texto)."""
     literal = ""
+    if config.ENGINE_V4 and config.KEY_PATH == "simple" and vision.opening_ca.strip():
+        return _v4_opening(vision, budget_words)
     if vision.on_screen_text.strip():
         literal = clean(LITERAL_PREFIX + " " + " ".join(vision.on_screen_text.split()))
         budget_words -= count_words(literal)
@@ -540,6 +542,25 @@ def _write_opening(vision: VisionResult, decision: Decision, budget_words: int) 
             scene = _opening_from_vision(place, vision, budget_words)
     scene = apply_cast_labels(fit_opening(scene, decision.cast, budget_words), decision.cast)
     return f"{scene} {literal}".strip()
+
+
+OPENING_V4_SLACK_WORDS = 6  # (v4) la frase de la historia puede pasar del presupuesto esto antes de cortarla
+
+
+def _v4_opening(vision: VisionResult, budget_words: int) -> str:
+    """(v4) Apertura de la historia sin cortes a media frase: el rótulo de cadena (3cat, TV3...) no se lee,
+    el texto en pantalla solo se añade si cabe entero, y la frase se corta por frases enteras o, si es una
+    sola, se deja entera si no pasa de OPENING_V4_SLACK_WORDS palabras del presupuesto."""
+    from .vision import is_ignored_text
+
+    scene = mechanical(vision.opening_ca)
+    on_screen = " ".join(vision.on_screen_text.split())
+    literal = clean(f"{LITERAL_PREFIX} {on_screen}") if on_screen and not is_ignored_text(on_screen) else ""
+    if literal and count_words(scene) + count_words(literal) <= budget_words + OPENING_V4_SLACK_WORDS:
+        return f"{scene} {literal}"
+    if count_words(scene) <= budget_words + OPENING_V4_SLACK_WORDS:
+        return scene
+    return first_sentences_within(scene, budget_words) or scene
 
 
 def write(vision: VisionResult, decision: Decision, budget_words: int, names: tuple[str, ...] = ()) -> str:

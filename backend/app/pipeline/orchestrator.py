@@ -57,7 +57,7 @@ PIPELINE_VERSION = 12  # sin ENGINE_V4; con v4, PIPELINE_VERSION_V4 (usa `pipeli
 # 13 (ENGINE_V4): márgenes de entrada/cola en los huecos, huecos de 1,2 s, 3 palabras/s y etiquetas en huecos
 # cortos, tipo de evento (acción/reacción primero), lugar solo al cambiar de escena, densidad objetivo y
 # cobertura mínima, huecos largos encadenados y Gemini con razonamiento bajo y refuerzo.
-PIPELINE_VERSION_V4 = 14  # 14: micropausa y filtro de «X parla»; 13: motor v4
+PIPELINE_VERSION_V4 = 15  # 15: apertura sin cortes ni rótulo de cadena; 14: micropausa y filtro de «X parla»; 13: motor v4
 ATTEMPTS = 3
 FIT_EPSILON = 1e-6  # s; tolerancia al comparar duración de audio y hueco
 BACKOFF = 0.5  # s; se duplica en cada reintento (0,5 / 1 / 2)

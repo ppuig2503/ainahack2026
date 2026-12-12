@@ -289,6 +289,8 @@ def _place(prep: Prepared, results: list, cache_dir: Path | None) -> list[Stream
         if end <= start:
             continue
         sid = stream_segment_id(start)
+        if any(s.id == sid for s in segments):
+            continue  # dos resultados en el mismo instante: se queda el primero (mismo id y mismo wav)
         wav = out / f"{sid}.wav"
         tmp = wav.with_name(wav.name + ".tmp")
         tmp.write_bytes(audio.audio)

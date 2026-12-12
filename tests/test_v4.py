@@ -51,7 +51,7 @@ def test_gaps_v3_unchanged():
 
 def test_min_gap_and_version(v4):
     from backend.app.pipeline.orchestrator import pipeline_version
-    assert config.min_gap() == 1.2 and pipeline_version() == 14
+    assert config.min_gap() == 1.2 and pipeline_version() == 15
 
 
 def test_min_gap_and_version_v3():
@@ -346,3 +346,12 @@ def test_only_talking():
     assert write_mod.only_talking("En Lopes parla amb la Mercedes.")
     assert not write_mod.only_talking("En Lopes parla davant del micròfon i agita les mans.")
     assert not write_mod.only_talking("Lopes surt corrents.")
+
+
+def test_v4_opening_keeps_whole_sentence_and_skips_channel_logo(v4):
+    long = "A l'estudi de ràdio, en Lopes parla al micròfon mentre diversos manifestants sostenen pancartes rere el vidre."
+    vis = VisionResult(description="x", on_screen_text="3cat", opening_ca=long)
+    out = write_mod._v4_opening(vis, 20)
+    assert out.endswith("rere el vidre.") and "3cat" not in out
+    vis = VisionResult(description="x", on_screen_text="Nadala Batiste", opening_ca="Al menjador, una anciana seu al sofà.")
+    assert write_mod._v4_opening(vis, 20).endswith("Nadala Batiste.")
