@@ -11,7 +11,7 @@ const waitReady = page => expect(live(page)).toContainText("Descripcions a punt"
 const popup = async session => {
   const page = await session.ctx.newPage();
   await page.goto(session.popupURL + "/src/popup.html");
-  await expect(page.getByRole("checkbox").first()).toHaveAccessibleName("Activa l’audiodescripció");
+  await expect(page.getByRole("button")).toHaveAccessibleName("Audiodescripció");
   return page;
 };
 
@@ -209,11 +209,8 @@ test.describe("Error", () => {
 
 test("A3 · lector de pantalla anuncia cada segmento sin reproducir audio", async ({ page, browserSession }) => {
   await waitReady(page);
-  const options = await popup(browserSession);
-  await options.locator("#output").selectOption("reader");
-  await options.locator("#showText").check();
-  await options.locator("#wait").uncheck();
-  await options.close();
+  await browserSession.worker.evaluate(() =>
+    chrome.storage.sync.set({ output: "reader", showText: true, wait: false }));
   await play(page);
   for (const [i, line] of ["Una noia", "Un home", "La noia", "Tots dos", "La porta"].entries()) {
     await seek(page, 1.7 + 6*i);
@@ -221,6 +218,59 @@ test("A3 · lector de pantalla anuncia cada segmento sin reproducir audio", asyn
     await expect(page.locator("#descriu-extension p")).toContainText(line);
   }
   expect(await starts(page)).toHaveLength(0);
+});
+
+test("A3 · el popup tiene un único botón con aria-pressed, foco inicial y nombre constante", async ({ page, browserSession }) => {
+  const id = await tabId(browserSession.worker);
+  const options = await browserSession.ctx.newPage();
+  await options.addInitScript(tab => { chrome.tabs.query = async () => [{ id: tab }]; }, id);
+  await options.goto(browserSession.popupURL + "/src/popup.html");
+  const button = options.getByRole("button");
+  await expect(button).toHaveCount(1);
+  await expect(options.locator("input, select, textarea, a[href]")).toHaveCount(0);
+  await expect(button).toBeFocused();
+  await expect(button).toHaveAccessibleName("Audiodescripció");
+  await expect(button).toHaveAttribute("aria-pressed", "true");   // la fixture ya la activó
+  await expect(button).toContainText("Activada");
+  await expect(options.locator("#shortcut")).toHaveText(/^Drecera: .+D$/);
+  await options.keyboard.press("Enter");
+  await expect(button).toHaveAttribute("aria-pressed", "false");
+  await expect(button).toContainText("Desactivada");
+  await expect(live(page)).toHaveText("Audiodescripció desactivada");
+  await options.keyboard.press("Space");
+  await expect(button).toHaveAttribute("aria-pressed", "true");
+  await expect(options.locator("#status")).toHaveText("Preparant les descripcions…");
+  await expect(button).toHaveAccessibleName("Audiodescripció");
+});
+
+test("A3 · sin vídeo el botón se queda desactivado y lo dice", async ({ browserSession }) => {
+  const options = await browserSession.ctx.newPage();
+  await options.goto(browserSession.popupURL + "/src/popup.html");
+  await options.getByRole("button").click();
+  await expect(options.locator("#status")).toHaveText("No hi ha cap vídeo en aquesta pàgina");
+  await expect(options.getByRole("button")).toHaveAttribute("aria-pressed", "false");
+});
+
+test("A3 · el atajo conmuta el estado de la pestaña, la insignia y el título", async ({ page, browserSession }) => {
+  const { worker } = browserSession;
+  const id = await tabId(worker);
+  const badge = () => worker.evaluate(async t => [await chrome.action.getBadgeText({ tabId: t }),
+                                                  await chrome.action.getTitle({ tabId: t })], id);
+  expect(await sessionTabs(worker)).toEqual({ [id]: true });
+  expect(await badge()).toEqual(["ON", "Descriu: activada"]);
+  await page.keyboard.press("Alt+Shift+D");
+  await expect(live(page)).toHaveText("Audiodescripció desactivada");
+  expect(await sessionTabs(worker)).toEqual({});
+  expect(await badge()).toEqual(["", "Descriu: desactivada"]);
+  await page.keyboard.press("Alt+Shift+D");
+  await expect(live(page)).toHaveText("Audiodescripció activada");
+  expect(await badge()).toEqual(["ON", "Descriu: activada"]);
+});
+
+test("A3 · el manifiesto declara la orden toggle con Alt+Mayús+D y el permiso tts", async ({ browserSession }) => {
+  const manifest = await browserSession.worker.evaluate(() => chrome.runtime.getManifest());
+  expect(manifest.commands.toggle.suggested_key.default).toBe("Alt+Shift+D");
+  expect(manifest.permissions).toContain("tts");
 });
 
 test("A3 · axe sin infracciones graves en popup y capa", async ({ page, browserSession }) => {
@@ -231,34 +281,29 @@ test("A3 · axe sin infracciones graves en popup y capa", async ({ page, browser
   }
 });
 
-test("A3 · controles con nombre, orden de Tab y opciones persistentes", async ({ browserSession }) => {
-  const options = await popup(browserSession);
-  for (const key of ["enabled", "wait", "mode", "output", "volume", "duckLevel", "backend", "showText"]) {
-    await options.keyboard.press("Tab");
-    await expect(options.locator("#" + key)).toBeFocused();
-    await expect(options.locator("#" + key)).toHaveAccessibleName(/\S/);
-  }
-  await options.locator("#enabled").uncheck();
-  await options.locator("#volume").fill("73");
-  await options.locator("#mode").selectOption("pause");
-  await options.locator("#output").selectOption("both");
-  await options.locator("#duckLevel").fill("32");
-  await options.locator("#backend").fill("http://localhost:8080");
-  await options.locator("#showText").check();
-  await options.locator("#wait").uncheck();
-  await options.close();
-  const reopened = await popup(browserSession);
-  await expect(reopened.locator("#enabled")).not.toBeChecked();
-  await expect(reopened.locator("#showText")).toBeChecked();
-  await expect(reopened.locator("#wait")).not.toBeChecked();
-  for (const [key, val] of Object.entries({ mode: "pause", output: "both", volume: "73",
-    duckLevel: "32", backend: "http://localhost:8080" })) await expect(reopened.locator("#" + key)).toHaveValue(val);
+test("A2 · la descripción sigue el volumen del vídeo, calla si está silenciado y la atenuación no la cambia", async ({ page }) => {
+  await waitReady(page);
+  const gain = () => page.evaluate(() =>
+    document.querySelector("#descriu-extension").shadowRoot.querySelector("audio").volume);
+  await page.locator("video").evaluate(v => { v.volume = 0.4; });
+  await expect.poll(gain).toBeCloseTo(0.4, 3);
+  await page.locator("video").evaluate(v => { v.muted = true; });
+  await expect.poll(gain).toBe(0);
+  await page.locator("video").evaluate(v => { v.muted = false; });
+  await expect.poll(gain).toBeCloseTo(0.4, 3);
+  await seek(page, 1.7);
+  await play(page);
+  await expect.poll(() => page.locator("video").evaluate(v => v.volume)).toBeCloseTo(0.1, 3);
+  expect(await gain()).toBeCloseTo(0.4, 3);
+  await expect.poll(() => page.locator("video").evaluate(v => v.volume)).toBeCloseTo(0.4, 3);
+  expect(await gain()).toBeCloseTo(0.4, 3);
 });
 
 test.describe("Servidor configurable", () => {
   test.use({ flags: ["--port", "0"] });
   test("A3 · cambiar la URL conecta y reproduce audio sin recargar la página", async ({ page, browserSession, mock }) => {
-    const options = await popup(browserSession);
+    const options = await browserSession.ctx.newPage();
+    await options.goto(browserSession.popupURL + "/src/options.html");
     await options.locator("#backend").fill(mock.origin);
     await options.locator("#backend").press("Tab");
     await options.close();

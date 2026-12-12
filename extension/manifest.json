@@ -6,13 +6,18 @@
   "version": "1.0.0",
   "default_locale": "ca",
   "permissions": [
-    "storage"
+    "storage",
+    "tts"
   ],
   "host_permissions": [
     "http://localhost:8000/*"
   ],
   "background": {
     "service_worker": "src/background.js"
+  },
+  "options_ui": {
+    "page": "src/options.html",
+    "open_in_tab": true
   },
   "action": {
     "default_popup": "src/popup.html",
@@ -34,7 +39,8 @@
   "commands": {
     "toggle": {
       "suggested_key": {
-        "default": "Alt+Shift+D"
+        "default": "Alt+Shift+D",
+        "mac": "Alt+Shift+D"
       },
       "description": "__MSG_toggle__"
     },

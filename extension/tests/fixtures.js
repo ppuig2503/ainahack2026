@@ -7,6 +7,11 @@ const path = require("node:path");
 const dir = path.resolve(__dirname, "..");
 const python = path.join(dir, process.platform === "win32" ? ".test-venv/Scripts/python.exe" : ".test-venv/bin/python");
 const url = "http://localhost:8766/watch?v=TESTVIDEO01";
+// Activa la descripción en la pestaña de la página de prueba, como haría el atajo.
+const toggleTest = worker => worker.evaluate(async () => {
+  const [tab] = await chrome.tabs.query({ url: "http://localhost:8766/*" });
+  return toggleTab(tab.id);
+});
 const test = base.extend({
   flags: [[], { option: true }],
   mock: async ({ flags }, use, info) => {
@@ -46,6 +51,7 @@ const test = base.extend({
     await page.goto(url);
     await expect(page.locator("#descriu-extension audio")).toBeAttached();
     await page.waitForFunction(() => document.querySelector("video").readyState >= 2);
+    await toggleTest(browserSession.worker);
     // Observamos eventos de los elementos reales sin sustituir sus métodos.
     await page.evaluate(() => {
       const video = document.querySelector("video");
@@ -58,4 +64,4 @@ const test = base.extend({
     await use(page);
   }
 });
-module.exports = { test, expect };
+module.exports = { test, expect, toggleTest };

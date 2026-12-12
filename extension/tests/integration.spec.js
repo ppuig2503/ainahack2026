@@ -1,6 +1,7 @@
 // Bloque C: la extensión real contra el backend real (modo offline, vídeo local de data/videos/).
 const { test, expect, chromium } = require("@playwright/test");
 const WebSocket = require("ws");
+const { toggleTest } = require("./fixtures");
 const { spawn } = require("node:child_process");
 const { once } = require("node:events");
 const { existsSync, readFileSync, mkdtempSync, rmSync } = require("node:fs");
@@ -62,6 +63,7 @@ test("C · extensión real + backend real: hello, salto que reordena el planific
     await page.goto("http://localhost:8766/watch?local=" + encodeURIComponent(VIDEO));
     await expect(page.locator("#descriu-extension audio")).toBeAttached();
     await page.waitForFunction(() => document.querySelector("video").readyState >= 2);
+    await toggleTest(ctx.serviceWorkers()[0] || await ctx.waitForEvent("serviceworker"));
     await page.evaluate(() => {
       const video = document.querySelector("video");
       const audio = document.querySelector("#descriu-extension").shadowRoot.querySelector("audio");

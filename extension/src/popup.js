@@ -1,39 +1,31 @@
 (async () => {
-  const { defaults, label, backendURL } = Descriu;
+  const { label } = Descriu;
+  const button = document.getElementById("toggle");
+  const status = document.getElementById("status");
   document.title = label("name");
-  for (const el of document.querySelectorAll("[data-msg]")) el.textContent = label(el.dataset.msg);
+  document.getElementById("name").textContent = label("toggleName");
+  document.getElementById("shortcutHelp").textContent = label("shortcutChange");
 
-  function render(key, value) {
-    const field = document.getElementById(key);
-    if (field.type === "checkbox") field.checked = value;
-    else field.value = value;
-    if (field.type === "range") {
-      document.getElementById(key + "Value").textContent = value + " %";
-      field.setAttribute("aria-valuetext", value + " %");
-    }
+  function render(enabled) {
+    button.setAttribute("aria-pressed", String(enabled));
+    document.getElementById("state").textContent = label(enabled ? "stateOn" : "stateOff");
   }
+  const say = key => { status.textContent = key ? label(key) : ""; };
 
-  for (const [key, value] of Object.entries(await chrome.storage.sync.get(defaults))) {
-    render(key, value);
-    const field = document.getElementById(key);
-    if (field.type === "range") field.oninput = () => render(key, field.value);
-    field.onchange = () => {
-      let next = field.value;
-      if (field.type === "checkbox") next = field.checked;
-      if (field.type === "range") next = Number(next);
-      if (key === "backend") {
-        next = backendURL(next);
-        field.setAttribute("aria-invalid", String(!next));
-        document.getElementById("backendError").textContent = next ? "" : label("badBackend");
-        if (!next) return;
-      }
-      void chrome.storage.sync.set({ [key]: next });
-    };
-  }
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (area !== "sync") return;
-    for (const [key, change] of Object.entries(changes)) {
-      if (key in defaults) render(key, change.newValue ?? defaults[key]);
-    }
-  });
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const ask = type => chrome.runtime.sendMessage({ type, tabId: tab?.id })
+    .catch(() => ({ enabled: false, status: "genericError" }));
+  render((await ask("getState")).enabled);
+  button.focus();
+
+  button.onclick = async () => {
+    const result = await ask("toggle");
+    render(result.enabled);
+    say(result.status);
+  };
+
+  const commands = await chrome.commands.getAll();
+  const shortcut = commands.find(c => c.name === "toggle")?.shortcut;
+  document.getElementById("shortcut").textContent = shortcut
+    ? label("shortcut", [shortcut.replace(/Shift/g, "Maj")]) : label("shortcutNone");
 })();

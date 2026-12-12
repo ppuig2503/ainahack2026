@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="ca">
+<head>
+  <meta charset="utf-8">
+  <title>Descriu</title>
+  <link rel="stylesheet" href="popup.css">
+  <script defer src="protocol.js"></script>
+  <script defer src="options.js"></script>
+</head>
+<body style="width:auto">
+  <main>
+    <h1 data-msg="optionsTitle"></h1>
+    <label for="backend" data-msg="backend"></label>
+    <input id="backend" type="url" required aria-describedby="hint backendError">
+    <p id="hint" data-msg="backendHint"></p>
+    <p id="backendError" role="status"></p>
+  </main>
+</body>
+</html>

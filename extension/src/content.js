@@ -1,6 +1,9 @@
 (async () => {
   const { defaults, label } = Descriu;
   const settings = await chrome.storage.sync.get(defaults);
+  // El estado activado/desactivado es por pestaña y lo guarda el service worker (storage.session).
+  const initial = await chrome.runtime.sendMessage({ type: "contentReady" }).catch(() => null);
+  settings.enabled = initial?.enabled === true;
   const host = document.createElement("div");
   host.id = "descriu-extension";
   host.lang = "ca";
@@ -216,7 +219,7 @@
   function command(name) {
     if (!player) return;
     switch (name) {
-      case "toggle": void chrome.storage.sync.set({ enabled: !settings.enabled }); break;
+      case "toggle": void chrome.runtime.sendMessage({ type: "toggle" }).catch(() => {}); break;
       case "mode": void chrome.storage.sync.set({ mode: settings.mode === "duck" ? "pause" : "duck" }); break;
       case "repeat":
         if (!settings.enabled || !player.last) {
@@ -238,7 +241,23 @@
     }
   }
 
-  chrome.runtime.onMessage.addListener(m => { if (m.command) command(m.command); });
+  // Activa o desactiva la descripción en esta pestaña; responde si hay vídeo donde describir.
+  function setEnabled(value) {
+    if (value && !player) return false;
+    if (settings.enabled === value) return true;
+    player?.finish(true, false);
+    settings.enabled = value;
+    if (value) connect();
+    else disconnect();
+    announce(label(value ? "on" : "off"));
+    buffer();
+    return true;
+  }
+
+  chrome.runtime.onMessage.addListener((m, _sender, reply) => {
+    if (m.command === "setEnabled") reply({ ok: setEnabled(m.enabled === true) });
+    else if (m.command) command(m.command);
+  });
   document.addEventListener("keydown", e => {
     if (!player || !e.altKey || !e.shiftKey || e.ctrlKey || e.metaKey || e.repeat) return;
     const name = { KeyD: "toggle", KeyP: "mode", KeyR: "repeat", KeyS: "status" }[e.code];
@@ -251,20 +270,15 @@
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "sync") return;
-    if (player && (changes.enabled || changes.mode || changes.output)) player.finish(true, false);
+    if (player && (changes.mode || changes.output)) player.finish(true, false);
     for (const [k, change] of Object.entries(changes)) settings[k] = change.newValue ?? defaults[k];
     if (!player) return;
     if (changes.backend) {
       detach();
       sync();
-    } else if (changes.enabled) {
-      if (settings.enabled) connect();
-      else disconnect();
-      announce(label(settings.enabled ? "on" : "off"));
     }
     if (changes.mode) announce(label(settings.mode));
-    if (changes.wait || changes.enabled) buffer();
-    audio.volume = settings.volume / 100;
+    if (changes.wait) buffer();
     if (player.active && changes.showText) caption.textContent = settings.showText ? player.active.segment.text.ca : "";
     if (player.active && !player.active.pause && changes.duckLevel && settings.output !== "reader") {
       player.fade(player.active.volume * settings.duckLevel / 100);

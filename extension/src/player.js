@@ -12,8 +12,15 @@ class DescriptionPlayer {
       this.announce(Descriu.label("audioError"));
       this.finish(true);
     };
+    // Volumen que eligió la persona (no el que la extensión baja para atenuar). La descripción
+    // suena a ese nivel; si el vídeo está silenciado, no suena.
+    this.userVolume = video.volume;
+    this.applyGain();
     this.volumeChange = () => {
+      this.applyGain();
       if (Math.abs(video.volume - this.written) < 0.0001) return;
+      this.userVolume = video.volume;
+      this.applyGain();
       this.stopRamp();
       if (this.active?.duck) {
         this.active.volume = video.volume;
@@ -21,6 +28,10 @@ class DescriptionPlayer {
       }
     };
     video.addEventListener("volumechange", this.volumeChange);
+  }
+
+  applyGain() {
+    this.audio.volume = this.video.muted ? 0 : this.userVolume;
   }
 
   setVolume(value) {
@@ -134,7 +145,7 @@ class DescriptionPlayer {
     }
     if (audio.src !== segment.url) audio.src = segment.url;
     else if (audio.currentTime !== 0) audio.currentTime = 0;
-    audio.volume = settings.volume / 100;
+    this.applyGain();
     audio.playbackRate = pause ? 1 : video.playbackRate;
     audio.play().catch(() => {
       if (this.active !== active) return;

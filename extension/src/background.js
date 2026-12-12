@@ -1,8 +1,78 @@
 importScripts("protocol.js");
 
+// Estado activado/desactivado por pestaña, en chrome.storage.session.
+const { label } = Descriu;
+const readTabs = async () => (await chrome.storage.session.get({ tabs: {} })).tabs;
+
+async function writeTab(tabId, enabled) {
+  const tabs = await readTabs();
+  if (enabled) tabs[tabId] = true;
+  else delete tabs[tabId];
+  await chrome.storage.session.set({ tabs });
+}
+
+// Insignia y título de la barra: lo lee un lector de pantalla al recorrer la barra de herramientas.
+function showState(tabId, enabled) {
+  void chrome.action.setBadgeText({ tabId, text: enabled ? label("badgeOn") : "" }).catch(() => {});
+  void chrome.action.setBadgeBackgroundColor({ tabId, color: "#0b5c3b" }).catch(() => {});
+  void chrome.action.setBadgeTextColor?.({ tabId, color: "#ffffff" })?.catch?.(() => {});
+  void chrome.action.setTitle({ tabId, title: label(enabled ? "titleOn" : "titleOff") }).catch(() => {});
+}
+
+// Confirmación hablada breve; si no hay voz catalana, la voz por defecto.
+function speak(text) {
+  if (!chrome.tts) return;
+  chrome.tts.stop();
+  chrome.tts.speak(text, {
+    lang: "ca-ES",
+    onEvent: event => { if (event.type === "error") chrome.tts.speak(text, {}); }
+  });
+}
+
+async function applyTab(tabId, enabled) {
+  const reply = await chrome.tabs.sendMessage(tabId, { command: "setEnabled", enabled }).catch(() => null);
+  if (enabled && !reply?.ok) {
+    await writeTab(tabId, false);
+    showState(tabId, false);
+    return { enabled: false, status: "noVideo" };
+  }
+  await writeTab(tabId, enabled);
+  showState(tabId, enabled);
+  return { enabled, status: enabled ? "preparingDots" : "" };
+}
+
+async function toggleTab(tabId) {
+  const current = (await readTabs())[tabId] === true;
+  const result = await applyTab(tabId, !current);
+  speak(label(result.status === "noVideo" ? "noVideo" : result.enabled ? "on" : "off"));
+  return result;
+}
+
+async function activeTabId() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  return tab?.id;
+}
+
 chrome.commands.onCommand.addListener(async (command, tab) => {
-  if (tab?.id != null) await chrome.tabs.sendMessage(tab.id, { command }).catch(() => {});
+  const tabId = tab?.id ?? await activeTabId();
+  if (tabId == null) return;
+  if (command === "toggle") await toggleTab(tabId);
+  else await chrome.tabs.sendMessage(tabId, { command }).catch(() => {});
 });
+
+chrome.runtime.onMessage.addListener((m, sender, reply) => {
+  const tabId = sender.tab?.id ?? m.tabId;
+  if (tabId == null) return;
+  (async () => {
+    if (m.type === "toggle") return toggleTab(tabId);
+    const enabled = (await readTabs())[tabId] === true;
+    if (m.type === "contentReady") showState(tabId, enabled);
+    return { enabled, status: "" };
+  })().then(reply, () => reply({ enabled: false, status: "genericError" }));
+  return true;
+});
+
+chrome.tabs.onRemoved.addListener(tabId => { void writeTab(tabId, false); });
 
 chrome.runtime.onConnect.addListener(port => {
   if (port.name !== "descriu-stream" || !port.sender.tab) return;
