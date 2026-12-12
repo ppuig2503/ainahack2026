@@ -50,6 +50,7 @@ class VideoMemory:
     cast_fixed: bool = False  # el reparto viene de la pasada de historia: no se amplía por hueco
     introduced_people: list[str] = field(default_factory=list)  # etiquetas/nombres de personas ya presentadas al oyente
     name_genders: dict[str, str] = field(default_factory=dict)  # nombre -> "m"/"f" (de la pasada de historia)
+    said: list[str] = field(default_factory=list)  # frases ya dichas en la escena actual (antirrepetición)
 
     def to_json(self) -> dict[str, Any]:
         return {"place": self.place, "cast": list(self.cast), "seen": list(self.seen),
@@ -57,7 +58,8 @@ class VideoMemory:
                 "introduced": list(self.introduced), "name_lines": list(self.name_lines),
                 "name_misses": dict(self.name_misses),
                 "pending": [dict(e) for e in self.pending], "cast_fixed": self.cast_fixed,
-                "introduced_people": list(self.introduced_people), "name_genders": dict(self.name_genders)}
+                "introduced_people": list(self.introduced_people), "name_genders": dict(self.name_genders),
+                "said": list(self.said)}
 
     @classmethod
     def from_json(cls, data: dict[str, Any] | None) -> "VideoMemory":
@@ -67,7 +69,8 @@ class VideoMemory:
                    {k: dict(v) for k, v in data.get("name_evidence", {}).items()},
                    list(data.get("introduced", [])), list(data.get("name_lines", [])), dict(data.get("name_misses", {})),
                    [dict(e) for e in data.get("pending", [])], bool(data.get("cast_fixed", False)),
-                   list(data.get("introduced_people", [])), dict(data.get("name_genders", {})))
+                   list(data.get("introduced_people", [])), dict(data.get("name_genders", {})),
+                   list(data.get("said", [])))
 
     def copy(self) -> "VideoMemory":
         return VideoMemory.from_json(self.to_json())
@@ -174,3 +177,41 @@ def mark_introduced(memory: VideoMemory, texts: list[str]) -> None:
     for label, name in memory.names.items():
         if _norm(name) and re.search(rf"(?<!\w){re.escape(_norm(name))}(?!\w)", blob):
             add_introduced(memory, label, name)
+
+
+# --- antirrepetición -------------------------------------------------------------------------------
+
+SAID_MAX = 12  # frases recordadas de la escena actual
+REPEAT_MIN_OVERLAP = 0.6  # fracción de palabras con contenido de la frase nueva que ya se dijeron en una anterior
+REPEAT_MIN_WORDS = 3
+_STOP = frozenset("""a al als amb de del dels d en el els la les l i o u un una uns unes que es s se li hi per
+    sobre sota davant darrere mentre cap tot tota tots totes seu seva seus seves el seu la seva molt més ja
+    és són està estan ho na n també com on""".split())
+# verbos de hablar: «xerren» y «parlen» dicen lo mismo
+_SAME = {"xerra": "parla", "xerren": "parla", "parlen": "parla", "conversa": "parla", "conversen": "parla",
+         "diu": "parla", "diuen": "parla"}
+_WORD = re.compile(r"[a-zà-ÿ·]+", re.I)
+
+
+def content_words(text: str) -> set[str]:
+    """Palabras con contenido (minúsculas, sin artículos ni preposiciones; verbos de hablar unificados)."""
+    words = (w.casefold().replace("l·l", "ll") for w in _WORD.findall(text.replace("'", " ").replace("’", " ")))
+    return {_SAME.get(w, w) for w in words if w not in _STOP and len(w) > 1}
+
+
+def repeats(text: str, said: list[str]) -> str | None:
+    """Frase ya dicha que la nueva repite (o None): casi todas sus palabras con contenido ya se dijeron en ella."""
+    new = content_words(text)
+    if len(new) < REPEAT_MIN_WORDS:
+        return None
+    for old in said:
+        if len(new & content_words(old)) / len(new) >= REPEAT_MIN_OVERLAP:
+            return old
+    return None
+
+
+def remember_said(memory: "VideoMemory", text: str, new_scene: bool = False) -> None:
+    """Apunta una frase dicha; un cambio de escena empieza la lista de nuevo (otra escena puede repetir acción)."""
+    if new_scene:
+        memory.said = []
+    memory.said = [*memory.said, text][-SAID_MAX:]

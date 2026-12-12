@@ -333,3 +333,16 @@ def test_partial_label_ending_in_preposition_is_not_completed():
     assert apply_cast_labels("L'home alt amb camisa granat assenyala.", cast, True) == \
         "Un home alt amb camisa granat assenyala."  # otra descripción: no se completa la etiqueta
     assert apply_cast_labels("L'home alt assenyala.", cast, True) == "L'home alt amb armilla verda assenyala."
+
+
+def test_repeats_detects_same_scene_said_again():
+    from backend.app.pipeline.memory import VideoMemory, remember_said, repeats
+
+    a = "Al bar, en Ramon i l'home de blau xerren amb en Josep Lopes darrere la barra."
+    assert repeats("En Ramon i l'home de blau amb corbata parlen al bar.", [a]) == a
+    assert repeats("En David entra al bar amb un vestit rosa.", [a]) is None
+    m = VideoMemory()
+    remember_said(m, a)
+    remember_said(m, "La cuina és fosca.", new_scene=True)
+    assert m.said == ["La cuina és fosca."]
+    assert VideoMemory.from_json(m.to_json()).said == m.said
