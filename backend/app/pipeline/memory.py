@@ -20,7 +20,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from backend.app.clients import aina
-from backend.app.config import CAST_MAX, CAST_MAX_TOKENS, SEEN_PEOPLE_MAX
+from backend.app.config import (CAST_MAX, CAST_MAX_TOKENS, NAME_LINES_MAX, NAME_MIN_EVIDENCE,
+                                SEEN_PEOPLE_MAX)
 from backend.app.pipeline.decide import _is_true
 
 log = logging.getLogger("descriu.pipeline")
@@ -39,14 +40,23 @@ class VideoMemory:
     place: str | None = None
     cast: list[str] = field(default_factory=list)
     seen: list[str] = field(default_factory=list)  # etiquetas inglesas de personas ya procesadas
+    names: dict[str, str] = field(default_factory=dict)  # etiqueta -> nombre (solo activos)
+    name_evidence: dict[str, dict[str, int]] = field(default_factory=dict)  # etiqueta -> nombre -> veces
+    introduced: list[str] = field(default_factory=list)  # nombres ya presentados con su aspecto
+    name_lines: list[float] = field(default_factory=list)  # inicio de líneas de diálogo ya procesadas
 
     def to_json(self) -> dict[str, Any]:
-        return {"place": self.place, "cast": list(self.cast), "seen": list(self.seen)}
+        return {"place": self.place, "cast": list(self.cast), "seen": list(self.seen),
+                "names": dict(self.names), "name_evidence": {k: dict(v) for k, v in self.name_evidence.items()},
+                "introduced": list(self.introduced), "name_lines": list(self.name_lines)}
 
     @classmethod
     def from_json(cls, data: dict[str, Any] | None) -> "VideoMemory":
         data = data or {}
-        return cls(data.get("place"), list(data.get("cast", [])), list(data.get("seen", [])))
+        return cls(data.get("place"), list(data.get("cast", [])), list(data.get("seen", [])),
+                   dict(data.get("names", {})),
+                   {k: dict(v) for k, v in data.get("name_evidence", {}).items()},
+                   list(data.get("introduced", [])), list(data.get("name_lines", [])))
 
     def copy(self) -> "VideoMemory":
         return VideoMemory.from_json(self.to_json())
@@ -88,3 +98,29 @@ def merge_cast(cast: list[str], new_people: list[str]) -> list[str]:
 
 def remember_seen(seen: list[str], people: list[str]) -> list[str]:
     return [*seen, *people][-SEEN_PEOPLE_MAX:]
+
+
+def active_names(evidence: dict[str, dict[str, int]]) -> dict[str, str]:
+    """Etiqueta -> nombre con >= NAME_MIN_EVIDENCE observaciones y sin ninguna que lo contradiga.
+
+    Contradicción: la etiqueta tiene evidencia de otro nombre, o el nombre de otra etiqueta.
+    """
+    out: dict[str, str] = {}
+    for label, per_name in evidence.items():
+        if len(per_name) != 1:
+            continue
+        name, count = next(iter(per_name.items()))
+        if count >= NAME_MIN_EVIDENCE and sum(name in p for p in evidence.values()) == 1:
+            out[label] = name
+    return out
+
+
+def record_evidence(memory: VideoMemory, label: str, name: str) -> None:
+    """Suma una observación (etiqueta, nombre) y recalcula los nombres activos."""
+    per_name = memory.name_evidence.setdefault(label, {})
+    per_name[name] = per_name.get(name, 0) + 1
+    memory.names = active_names(memory.name_evidence)
+
+
+def remember_lines(done: list[float], starts: list[float]) -> list[float]:
+    return [*done, *starts][-NAME_LINES_MAX:]

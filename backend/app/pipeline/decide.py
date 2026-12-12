@@ -51,6 +51,8 @@ class Decision(BaseModel):
     new_scene: bool = False  # cambio de lugar: la frase empieza por el lugar
     cast: list[str] = []  # etiquetas de personajes ya presentados (memoria del vídeo)
     dialogue: str = ""  # diálogo de la ventana del hueco (para no repetirlo)
+    names: dict[str, str] = {}  # etiqueta -> nombre activo (solo con evidencia suficiente)
+    new_names: list[str] = []  # nombres que se presentan ahora (llevan también el aspecto)
 
 
 QUESTIONS: dict[str, DecideQuestion] = {

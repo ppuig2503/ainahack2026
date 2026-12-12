@@ -83,6 +83,12 @@ DIALOGUE_PRELOOK_SECONDS: float = 5.0  # el diálogo se mira esto antes de look_
 DIALOGUE_MAX_WORDS: int = 60  # palabras de diálogo que se pasan a cada hueco (las últimas)
 # Verificación de la frase escrita contra la descripción visual (CatDecide sí/no).
 FACTCHECK_MIN_CONFIDENCE: float = 0.7
+# Nombres de personajes: evidencia mínima consistente y confianza mínima de cada observación.
+NAME_MIN_EVIDENCE: int = 2
+NAME_BIND_MIN_CONFIDENCE: float = 0.6
+NAME_BIND_FRAME_FRACTIONS: tuple[float, ...] = (1 / 3, 2 / 3)
+NAME_EXTRACT_MAX_TOKENS: int = 300
+NAME_LINES_MAX: int = 300  # líneas ya procesadas que se recuerdan
 # Pausa solo si el audio no cabe en el hueco, la importancia es máxima y no ha habido otra
 # pausa en los últimos PAUSE_MIN_INTERVAL_SECONDS (segundos de vídeo).
 PAUSE_MIN_INTERVAL_SECONDS: float = 45.0

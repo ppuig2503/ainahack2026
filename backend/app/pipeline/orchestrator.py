@@ -28,24 +28,26 @@ from typing import Any, Callable
 from .. import cache
 from ..clients.aina import MissingAinaKeyError
 from ..clients.gemini import MissingGeminiKeyError
-from ..config import (DIALOGUE_CONTEXT, MIN_GAP_SECONDS, OPENING_MAX_WORDS, PAUSE_MAX_WORDS,
+from ..config import (DIALOGUE_CONTEXT, MIN_GAP_SECONDS, NAME_BIND_MIN_CONFIDENCE, OPENING_MAX_WORDS, PAUSE_MAX_WORDS,
                       PAUSE_MIN_INTERVAL_SECONDS, settings)
 from ..schemas import Manifest, Segment
 from . import stubs
 from .decide import HIGH_IMPORTANCE, MAX_IMPORTANCE, Decision, PrevDescription
-from .dialogue import (DialogueLine, dialogue_regions, lines_in_window, regions_for,
+from .dialogue import (DialogueLine, dialogue_regions, lines_in_window, lines_overlapping, regions_for,
                        transcribe_cached, transcribe_region)
 from .gaps import Gap, detect_speech, find_gaps
 from .ingest import ingest
 from .lookback import add_lookback
-from .memory import VideoMemory, merge_cast, places_differ, remember_seen, same_text
+from .memory import (VideoMemory, merge_cast, places_differ, record_evidence, remember_lines,
+                     remember_seen, same_text)
+from .names import BINDING_KINDS, NameMention, needs_extraction
 from .opening import add_opening, opening_decision
 from .vision import VisionResult
 from .write import LITERAL_PREFIX, budget_words, rewrite_strict
 
 log = logging.getLogger("descriu.pipeline")
 
-PIPELINE_VERSION = 5  # 5: diálogo con tiempos + fact check
+PIPELINE_VERSION = 6  # 6: nombres de personajes desde el diálogo
 ATTEMPTS = 3
 FIT_EPSILON = 1e-6  # s; tolerancia al comparar duración de audio y hueco
 BACKOFF = 0.5  # s; se duplica en cada reintento (0,5 / 1 / 2)
@@ -71,6 +73,9 @@ class Steps:
     # ¿la frase solo dice cosas de la descripción? (None: sin verificación) y reescritura estricta
     factcheck: Callable[[VisionResult, str, list[str]], bool] | None = None
     rewrite: Callable[[VisionResult, Decision, int, str], str] | None = None
+    # nombres: extract_names(textos) -> menciones; bind_name(video, línea, nombre, tipo, reparto, frames_dir)
+    extract_names: Callable[[list[str]], list[NameMention]] | None = None
+    bind_name: Callable[..., tuple[str | None, float]] | None = None
 
 
 def _real_vision(video: Path, gap: Gap, context: str, frames_dir: Path) -> VisionResult:
@@ -118,10 +123,13 @@ def default_steps(offline: bool = False) -> Steps:
         stubbed += ["decide", "transcribe"]
     real_memory = not offline and settings.has_aina_key
     from .factcheck import is_grounded
+    from .names import bind_name, extract_names
     return Steps(vision, decide, write, speak, transcribe, sorted(stubbed),
                  places_differ if real_memory else None, merge_cast if real_memory else None,
                  transcribe_region if dialogue else None,
-                 is_grounded if real_memory else None, rewrite_strict if real_memory else None)
+                 is_grounded if real_memory else None, rewrite_strict if real_memory else None,
+                 extract_names if dialogue and real_memory else None,
+                 bind_name if dialogue and real_memory and vision is _real_vision else None)
 
 
 async def _call(name: str, fn: Callable, *args, timing: dict[str, float] | None = None) -> Any:
@@ -289,7 +297,9 @@ async def process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = "
     for i, gap in enumerate(gaps):  # en serie: `prev` es la última descripción realmente decidida
         dec = await _decide(steps, gap, visions[i], texts[i], prev, per_gap[i], fallback, i)
         dec = await _track_memory(steps, memory, visions[i], dec, per_gap[i], i)
-        dec = dec.model_copy(update={"dialogue": texts[i] if dialogue_on else ""})
+        if dialogue_on:
+            await _update_names(steps, memory, ing, gap, lines, out_dir / "frames", per_gap[i])
+        dec = _with_names(dec, memory, texts[i] if dialogue_on else "")
         decisions.append(dec)
         if dec.describe:
             prev = PrevDescription(text=visions[i].description, end=gap.end)
@@ -362,6 +372,51 @@ async def _track_memory(steps: Steps, memory: VideoMemory, vis: VisionResult, de
     if dec.describe:
         await _update_cast(steps, memory, vis, timing)
     return dec.model_copy(update={"cast": list(memory.cast)})
+
+
+async def _bind_mention(steps: Steps, memory: VideoMemory, ing: Any, line: DialogueLine,
+                        mention: NameMention, frames_dir: Path, timing: dict[str, float]) -> None:
+    """Pregunta a Gemini a qué etiqueta corresponde el nombre y apunta la evidencia."""
+    try:
+        label, conf = await _call("vision", steps.bind_name, ing.video_path, line, mention.name,
+                                  mention.kind, list(memory.cast), frames_dir, timing=timing)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("bind_name falló (%s): se ignora %s", exc, mention.name)
+        return
+    log.info("nombre %r (%s, %.2f s) -> %r (confianza %.2f)", mention.name, mention.kind, line.start, label, conf)
+    if label is not None and conf >= NAME_BIND_MIN_CONFIDENCE:
+        record_evidence(memory, label, mention.name)
+
+
+async def _update_names(steps: Steps, memory: VideoMemory, ing: Any, gap: Gap, lines: list[DialogueLine],
+                        frames_dir: Path, timing: dict[str, float]) -> None:
+    """Nombres de las líneas nuevas de la ventana del hueco -> evidencia de nombre por etiqueta."""
+    if steps.extract_names is None or steps.bind_name is None or not memory.cast:
+        return
+    start = gap.look_from if gap.look_from is not None else gap.start
+    fresh = [ln for ln in lines_overlapping(lines, start, gap.end) if ln.start not in memory.name_lines]
+    memory.name_lines = remember_lines(memory.name_lines, [ln.start for ln in fresh])
+    candidates = [ln for ln in fresh if needs_extraction(ln.text)]
+    if not candidates:
+        return
+    try:
+        mentions = await _call("write", steps.extract_names, [ln.text for ln in candidates], timing=timing)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("extract_names falló (%s): sin nombres en este hueco", exc)
+        return
+    log.info("nombres extraídos: %s", [(m.name, m.kind) for m in mentions])
+    for m in mentions:
+        if m.kind in BINDING_KINDS:
+            await _bind_mention(steps, memory, ing, candidates[m.index], m, frames_dir, timing)
+
+
+def _with_names(dec: Decision, memory: VideoMemory, dialogue: str) -> Decision:
+    """Decisión con el diálogo y los nombres activos de etiquetas del reparto; marca los recién presentados."""
+    names = {label: n for label, n in memory.names.items() if label in memory.cast}
+    new = [n for n in names.values() if n not in memory.introduced]
+    if dec.describe:
+        memory.introduced = [*memory.introduced, *new]
+    return dec.model_copy(update={"dialogue": dialogue, "names": names, "new_names": new if dec.describe else []})
 
 
 @dataclass

@@ -26,6 +26,7 @@ from backend.app.config import (
 )
 from backend.app.pipeline.decide import Decision
 from backend.app.pipeline.gaps import Gap
+from backend.app.pipeline.names import apply_names
 from backend.app.pipeline.vision import VisionResult
 
 log = logging.getLogger("descriu.pipeline")
@@ -365,7 +366,7 @@ def write(vision: VisionResult, decision: Decision, budget_words: int) -> str:
         text = shorten(text, budget_words)
     if count_words(text) > budget_words:
         text = first_sentences_within(text, budget_words) or text
-    return apply_cast_labels(text, decision.cast)
+    return apply_names(apply_cast_labels(text, decision.cast), decision.names, decision.new_names)
 
 
 STRICT_REWRITE = (
@@ -382,4 +383,4 @@ def rewrite_strict(vision: VisionResult, decision: Decision, budget_words: int, 
     text = clean(aina.chat(messages, temperature=0.0, max_tokens=WRITE_MAX_TOKENS))
     if count_words(text) > budget_words:
         text = first_sentences_within(text, budget_words) or shorten(text, budget_words)
-    return apply_cast_labels(text, decision.cast)
+    return apply_names(apply_cast_labels(text, decision.cast), decision.names, decision.new_names)
