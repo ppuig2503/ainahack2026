@@ -8,10 +8,12 @@ const dir = path.resolve(__dirname, "..");
 const python = path.join(dir, process.platform === "win32" ? ".test-venv/Scripts/python.exe" : ".test-venv/bin/python");
 const url = "http://localhost:8766/watch?v=TESTVIDEO01";
 // Activa la descripción en la pestaña de la página de prueba, como haría el atajo.
-const toggleTest = worker => worker.evaluate(async () => {
-  const [tab] = await chrome.tabs.query({ url: "http://localhost:8766/*" });
-  return toggleTab(tab.id);
-});
+// Sin permiso "tabs" la URL no se puede filtrar: la página de prueba es la primera pestaña del perfil.
+const videoTabId = worker => worker.evaluate(async () => Math.min(...(await chrome.tabs.query({})).map(t => t.id)));
+const toggleTest = async worker => {
+  const id = await videoTabId(worker);
+  return worker.evaluate(tab => toggleTab(tab), id);
+};
 const test = base.extend({
   flags: [[], { option: true }],
   mock: async ({ flags }, use, info) => {
@@ -64,4 +66,4 @@ const test = base.extend({
     await use(page);
   }
 });
-module.exports = { test, expect, toggleTest };
+module.exports = { test, expect, toggleTest, videoTabId };

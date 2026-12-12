@@ -61,7 +61,7 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
 });
 
 chrome.runtime.onMessage.addListener((m, sender, reply) => {
-  const tabId = sender.tab?.id ?? m.tabId;
+  const tabId = m.tabId ?? sender.tab?.id;
   if (tabId == null) return;
   (async () => {
     if (m.type === "toggle") return toggleTab(tabId);

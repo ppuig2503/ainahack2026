@@ -1,4 +1,4 @@
-const { test, expect } = require("./fixtures");
+const { test, expect, videoTabId } = require("./fixtures");
 const AxeBuilder = require("@axe-core/playwright").default;
 const WebSocket = require("ws");
 const { once } = require("node:events");
@@ -219,6 +219,9 @@ test("A3 · lector de pantalla anuncia cada segmento sin reproducir audio", asyn
   }
   expect(await starts(page)).toHaveLength(0);
 });
+
+const tabId = videoTabId;
+const sessionTabs = worker => worker.evaluate(async () => (await chrome.storage.session.get({ tabs: {} })).tabs);
 
 test("A3 · el popup tiene un único botón con aria-pressed, foco inicial y nombre constante", async ({ page, browserSession }) => {
   const id = await tabId(browserSession.worker);
