@@ -25,3 +25,4 @@ media/
 .DS_Store
 .vscode/
 .idea/
+!extension/audio/*.mp3
