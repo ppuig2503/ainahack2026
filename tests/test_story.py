@@ -199,7 +199,10 @@ def test_opening_text_uses_draft_and_falls_back_when_polish_is_not_faithful(monk
     out = w.write(vis, dec, 20)
     assert out == build_opening_draft(SETTING, 20)
     monkeypatch.setattr("backend.app.pipeline.factcheck.is_grounded", lambda *a: True)
-    assert w.write(vis, dec, 20) == "Una sala. Tres nens."
+    assert w.write(vis, dec, 20) == build_opening_draft(SETTING, 20)  # tira hechos del borrador: se rechaza
+    faithful = build_opening_draft(SETTING, 20).replace("Dos homes:", "Hi ha dos homes:")
+    monkeypatch.setattr(w.aina, "chat", lambda *a, **k: faithful)
+    assert w.write(vis, dec, 20) == faithful
     monkeypatch.setattr(w.aina, "chat", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("down")))
     assert w.write(vis, dec, 20) == build_opening_draft(SETTING, 20)
 
@@ -422,3 +425,24 @@ def test_gemini_config_uses_lowest_temperature():
     types = SimpleNamespace(GenerateContentConfig=lambda **kw: kw)
     assert gemini._generation_config(types, None) == {"temperature": 0.0}
     assert gemini._generation_config(types, {"a": 1})["temperature"] == 0.0
+
+
+def test_single_person_opening_uses_just_the_label():
+    one = st.Setting("Una cuina", "", ("la dona rossa",), ("una taula",), 1)
+    assert build_opening_draft(one, 20) == "Una cuina. La dona rossa. Una taula."
+
+
+def test_key_moment_retries_without_cast_labels_when_factcheck_fails():
+    from backend.app.pipeline.decide import Decision
+    calls = []
+    steps = orch.Steps(None, None, lambda *a: "Frase amb etiqueta mal posada.", None,
+                       factcheck=lambda vis, text, known: text == "Frase neta.",
+                       rewrite=lambda vis, dec, budget, bad: (calls.append(list(dec.cast)) or
+                                                              ("Frase neta." if not dec.cast else "Encara bruta.")))
+    vis = VisionResult(description="x")
+    dec = Decision(describe=True, review=False, mode="duck", confidence=1.0, importance=3, tipo="escena",
+                   cast=["l'home alt"], key=True)
+    out = asyncio.run(orch._checked_write(steps, vis, dec, 15, {}, "t"))
+    assert out == "Frase neta." and calls == [["l'home alt"], []]
+    normal = dec.model_copy(update={"key": False})
+    assert asyncio.run(orch._checked_write(steps, vis, normal, 15, {}, "t")) == ""

@@ -389,6 +389,17 @@ def _fit_draft(draft: str, budget_words: int) -> str:
     return first_sentences_within(draft, budget_words) or " ".join(draft.split()[:budget_words])
 
 
+MIN_WORD_LEN = 4
+DRAFT_KEPT_FRACTION = 0.8  # fracción de las palabras con contenido del borrador que el pulido debe conservar
+
+
+def _keeps_draft(polished: str, draft: str) -> bool:
+    """El pulido conserva (casi) todas las palabras con contenido del borrador: solo cambia la forma."""
+    words = lambda t: {w for w in re.findall(r"\w+", t.casefold()) if len(w) >= MIN_WORD_LEN}  # noqa: E731
+    wanted = words(draft)
+    return not wanted or len(wanted & words(polished)) / len(wanted) >= DRAFT_KEPT_FRACTION
+
+
 def _polish_opening(draft: str, budget_words: int, cast: list[str]) -> str:
     """ALIA solo pule el borrador (sin añadir ni quitar hechos); si no cabe o el fact check contra el
     borrador (la ambientación de la historia) falla, se queda el borrador."""
@@ -402,7 +413,7 @@ def _polish_opening(draft: str, budget_words: int, cast: list[str]) -> str:
                  "ni treure cap fet, nombre ni etiqueta de persona (mantén les etiquetes tal qual). "
                  f"Màxim {budget_words} paraules, mateixes frases curtes. Respon només amb el text.\n\n{draft}")}],
             temperature=0.0, max_tokens=WRITE_MAX_TOKENS))
-        ok = (polished and count_words(polished) <= budget_words
+        ok = (polished and count_words(polished) <= budget_words and _keeps_draft(polished, draft)
               and is_grounded(VisionResult(description=draft), polished, cast))
     except Exception as exc:  # noqa: BLE001
         log.warning("write: el polit de l'obertura ha fallat (%s); es manté l'esborrany", exc)

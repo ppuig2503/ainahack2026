@@ -48,6 +48,8 @@ def _people_sentence(setting, with_labels: bool = True) -> str:
     if n == 0:
         return ""
     labels = list(setting.people)
+    if n == 1 and len(labels) == 1:
+        return _sentence(labels[0])  # una sola persona: basta su etiqueta
     if n > OPENING_CROWD:
         head = "Molta gent"
     else:

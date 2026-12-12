@@ -186,7 +186,7 @@ class EventEngine:
 def key_decision() -> Decision:
     """Un momento clave de la historia siempre se describe: no pasa por CatDecide."""
     return Decision(describe=True, importance=MAX_IMPORTANCE, review=False, confidence=1.0, tipo="escena",
-                    mode="duck")
+                    mode="duck", key=True)
 
 
 def _dialogue_window(gap: Gap) -> Window:

@@ -550,6 +550,16 @@ async def _checked_write(steps: Steps, vis: VisionResult, dec: Decision, budget:
     if again.strip() and await _grounded(steps, vis, again, dec, timing):
         log.info("factcheck %s: reescritura ok: %s", where, again)
         return again
+    if dec.key:  # un momento clave no se pierde por una etiqueta mal puesta: último intento sin etiquetas
+        plain = dec.model_copy(update={"cast": [], "names": {}, "new_names": []})
+        try:
+            last = await _call("write", rewrite, vis, plain, budget, again or text, timing=timing)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("factcheck %s: el intento sin etiquetas falló (%s)", where, exc)
+            return ""
+        if last.strip() and await _grounded(steps, vis, last, plain, timing):
+            log.info("factcheck %s: sin etiquetas ok: %s", where, last)
+            return last
     log.info("factcheck %s: la reescritura tampoco es fiel: se descarta", where)
     return ""
 
