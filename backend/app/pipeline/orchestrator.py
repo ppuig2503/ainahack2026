@@ -40,7 +40,7 @@ from .ingest import ingest
 from .lookback import add_lookback
 from .memory import (VideoMemory, merge_cast, places_differ, record_evidence, remember_lines,
                      remember_seen, same_text)
-from .names import BINDING_KINDS, NameMention, needs_extraction
+from .names import BINDING_KINDS, NameMention
 from .opening import add_opening, opening_decision
 from .vision import VisionResult
 from .write import LITERAL_PREFIX, budget_words, rewrite_strict
@@ -207,7 +207,8 @@ async def _run(video_path: Path, min_gap: float, steps: Steps,
     log.info("%s: %d huecos con apertura (min_gap=%.1f s)", ing.video_id, len(gaps), min_gap)
 
     speech = await _speech(ing, steps, totals)
-    results, per_gap = await process_gaps(ing, gaps, steps, context, cache_dir=cache_dir, speech=speech)
+    results, per_gap = await process_gaps(ing, gaps, steps, context, cache_dir=cache_dir, speech=speech,
+                                         span=(0.0, ing.duration))
     segments = _build_segments(results, ing.video_id, ing.duration, out_dir)
     manifest = Manifest(video_id=ing.video_id, duration=ing.duration, segments=segments)
 
@@ -233,11 +234,16 @@ async def _speech(ing: Any, steps: Steps, totals: dict[str, float]) -> list[tupl
 
 
 async def _load_dialogue(ing: Any, gaps: list[Gap], steps: Steps, speech: list[tuple[float, float]] | None,
-                         sem: asyncio.Semaphore, out_dir: Path) -> list[DialogueLine]:
-    """Transcribe (en paralelo, con caché) solo los tramos que miran las ventanas de estos huecos."""
+                         sem: asyncio.Semaphore, out_dir: Path,
+                         span: tuple[float, float] | None = None) -> list[DialogueLine]:
+    """Transcribe (en paralelo, con caché) los tramos que miran las ventanas de estos huecos y,
+    si hay detección de nombres, todos los del `span` (vídeo entero o rango del trozo)."""
     if speech is None or steps.transcribe_region is None:
         return []
-    todo = regions_for(dialogue_regions(speech), gaps)
+    regions = dialogue_regions(speech)
+    todo = regions_for(regions, gaps)
+    if span is not None and steps.extract_names is not None:
+        todo = [r for r in regions if r in todo or (r[0] < span[1] and r[1] > span[0])]
 
     async def one(region: tuple[float, float]) -> DialogueLine | None:
         async with sem:
@@ -254,6 +260,7 @@ async def process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = "
                        cache_dir: Path | None = None, last_pause_end: float | None = None,
                        memory: VideoMemory | None = None,
                        speech: list[tuple[float, float]] | None = None,
+                       span: tuple[float, float] | None = None,
                        ) -> tuple[list[tuple[Gap, str, Any, Decision]], list[dict[str, Any]]]:
     """Visión (paralelo) -> decisión (serie, encadenando `prev`) -> redacción + voz (paralelo).
 
@@ -276,8 +283,9 @@ async def process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = "
     sem = sem or asyncio.Semaphore(settings.max_concurrency)
     per_gap: list[dict[str, Any]] = [{"start": g.start, "end": g.end} for g in gaps]
     fallback = [False] * len(gaps)
-    lines = await _load_dialogue(ing, gaps, steps, speech, sem, out_dir)
+    lines = await _load_dialogue(ing, gaps, steps, speech, sem, out_dir, span)
     dialogue_on = speech is not None and steps.transcribe_region is not None
+    mentions = await _extract_mentions(steps, memory, lines, span, per_gap[0] if per_gap else {})
     texts = [lines_in_window(lines, g.look_from if g.look_from is not None else g.start, g.end)
              if dialogue_on else context for g in gaps]
 
@@ -298,7 +306,7 @@ async def process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = "
         dec = await _decide(steps, gap, visions[i], texts[i], prev, per_gap[i], fallback, i)
         dec = await _track_memory(steps, memory, visions[i], dec, per_gap[i], i)
         if dialogue_on:
-            await _update_names(steps, memory, ing, gap, lines, out_dir / "frames", per_gap[i])
+            await _update_names(steps, memory, ing, gap, mentions, out_dir / "frames", per_gap[i])
         dec = _with_names(dec, memory, texts[i] if dialogue_on else "")
         decisions.append(dec)
         if dec.describe:
@@ -388,26 +396,34 @@ async def _bind_mention(steps: Steps, memory: VideoMemory, ing: Any, line: Dialo
         record_evidence(memory, label, mention.name)
 
 
-async def _update_names(steps: Steps, memory: VideoMemory, ing: Any, gap: Gap, lines: list[DialogueLine],
-                        frames_dir: Path, timing: dict[str, float]) -> None:
-    """Nombres de las líneas nuevas de la ventana del hueco -> evidencia de nombre por etiqueta."""
-    if steps.extract_names is None or steps.bind_name is None or not memory.cast:
-        return
-    start = gap.look_from if gap.look_from is not None else gap.start
-    fresh = [ln for ln in lines_overlapping(lines, start, gap.end) if ln.start not in memory.name_lines]
-    memory.name_lines = remember_lines(memory.name_lines, [ln.start for ln in fresh])
-    candidates = [ln for ln in fresh if needs_extraction(ln.text)]
-    if not candidates:
-        return
+async def _extract_mentions(steps: Steps, memory: VideoMemory, lines: list[DialogueLine],
+                            span: tuple[float, float] | None,
+                            timing: dict[str, float]) -> list[tuple[DialogueLine, NameMention]]:
+    """Una sola llamada a ALIA con las líneas nuevas del span; devuelve (línea, mención) que sirven para lazar."""
+    if steps.extract_names is None or steps.bind_name is None or span is None:
+        return []
+    fresh = [ln for ln in lines_overlapping(lines, *span) if ln.start not in memory.name_lines]
+    if not fresh:
+        return []
     try:
-        mentions = await _call("write", steps.extract_names, [ln.text for ln in candidates], timing=timing)
+        found = await _call("write", steps.extract_names, [ln.text for ln in fresh], timing=timing)
     except Exception as exc:  # noqa: BLE001
-        log.warning("extract_names falló (%s): sin nombres en este hueco", exc)
+        log.warning("extract_names falló (%s): sin nombres en este trozo", exc)
+        return []
+    log.info("nombres extraídos de %d líneas: %s", len(fresh), [(m.name, m.kind) for m in found])
+    return [(fresh[m.index], m) for m in found if m.kind in BINDING_KINDS]
+
+
+async def _update_names(steps: Steps, memory: VideoMemory, ing: Any, gap: Gap,
+                        mentions: list[tuple[DialogueLine, NameMention]], frames_dir: Path,
+                        timing: dict[str, float]) -> None:
+    """Menciones de líneas anteriores al final del hueco aún no vistas -> evidencia por etiqueta."""
+    if not mentions or not memory.cast:
         return
-    log.info("nombres extraídos: %s", [(m.name, m.kind) for m in mentions])
-    for m in mentions:
-        if m.kind in BINDING_KINDS:
-            await _bind_mention(steps, memory, ing, candidates[m.index], m, frames_dir, timing)
+    due = [(ln, m) for ln, m in mentions if ln.start < gap.end and ln.start not in memory.name_lines]
+    memory.name_lines = remember_lines(memory.name_lines, sorted({ln.start for ln, _ in due}))
+    for ln, m in due:
+        await _bind_mention(steps, memory, ing, ln, m, frames_dir, timing)
 
 
 def _with_names(dec: Decision, memory: VideoMemory, dialogue: str) -> Decision:

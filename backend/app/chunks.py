@@ -327,6 +327,7 @@ async def process_chunk(prep: Prepared, n: int, *, steps: Steps, params: dict[st
         memory = _memory_before(prep, n, params, cache_dir)
         results, per_gap = await process_gaps(ing, prep.gaps_in(n), steps, prep.context, prev=prev, sem=sem,
                                               cache_dir=cache_dir, memory=memory, speech=prep.speech,
+                                              span=prep.chunk_range(n),
                                               last_pause_end=_last_pause_end(prep, n, params, cache_dir))
         segments = _place(prep, results, cache_dir)
         stages = {k: round(sum(g.get(k, 0.0) for g in per_gap), 3) for k in _STAGES}

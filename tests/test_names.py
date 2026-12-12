@@ -16,13 +16,6 @@ from backend.app.pipeline.vision import VisionResult
 LABEL = "el noi de la jaqueta blava"
 
 
-def test_prefilter_only_midsentence_capitals():
-    assert nm.needs_extraction("Bruno, això també va per tu") is False  # inicio de frase
-    assert nm.needs_extraction("Això també va per tu, Bruno.") is True
-    assert nm.needs_extraction("Hola. Com estàs? Bé.") is False
-    assert nm.needs_extraction("Hola. Sóc la Berta") is True
-
-
 def test_binding_needs_two_consistent_observations():
     mem = VideoMemory()
     record_evidence(mem, LABEL, "Bruno")
@@ -70,8 +63,9 @@ def test_memory_roundtrip_keeps_names():
 SHOT = Shot(0.0, 100.0)
 
 
-def _run_names(tmp, bind, mention_kind="addressed", mem=None):
-    lines_text = {12.0: "Això també va per tu, Bruno.", 40.0: "Vine aquí, Bruno."}
+def _run_names(tmp, bind, mention_kind="addressed", mem=None, span=(0.0, 100.0), extra=None):
+    extra = [] if extra is None else extra
+    lines_text = {12.0: "Bruno, això també va per tu.", 40.0: "Vine aquí, Bruno.", 80.0: "Sóc la Berta."}
 
     def vision(video, gap, context, frames_dir):
         return VisionResult(description="A boy", people=["boy in blue jacket"])
@@ -83,13 +77,13 @@ def _run_names(tmp, bind, mention_kind="addressed", mem=None):
                        lambda t, m: stubs.AudioResult(stubs.silent_wav(0.1), 0.1, 1.0, t),
                        merge_cast=lambda cast, new: [LABEL],
                        transcribe_region=lambda a, s, e: lines_text[s],
-                       extract_names=lambda texts: [nm.NameMention(0, "Bruno", mention_kind)],
+                       extract_names=lambda texts: (extra.append(list(texts)) or [nm.NameMention(k, "Bruno", mention_kind) for k, t in enumerate(texts) if "Bruno" in t]),
                        bind_name=bind)
     ing = IngestResult("fake", Path("fake.mp4"), Path("a.wav"), 100.0, [SHOT])
     gaps = [Gap(20.0, 26.0, SHOT, None, 0, look_from=10.0), Gap(45.0, 50.0, SHOT, None, 0, look_from=36.0)]
     mem = mem or VideoMemory()
     res, _ = asyncio.run(orch.process_gaps(ing, gaps, steps, cache_dir=tmp, memory=mem,
-                                           speech=[(12.0, 14.0), (40.0, 42.0)]))
+                                           speech=[(12.0, 14.0), (40.0, 42.0), (80.0, 82.0)], span=span))
     return res, mem
 
 
@@ -110,3 +104,15 @@ def test_other_mentions_are_not_bound(tmp_path):
     calls = []
     _, mem = _run_names(tmp_path, lambda *a: calls.append(1) or (LABEL, 0.9), mention_kind="other")
     assert calls == [] and mem.names == {}
+
+
+def test_span_transcribes_all_regions_in_one_names_call(tmp_path):
+    extra = []
+    _run_names(tmp_path, lambda *a: (LABEL, 0.9), extra=extra)
+    assert extra == [["Bruno, això també va per tu.", "Vine aquí, Bruno.", "Sóc la Berta."]]  # vocativo inicial incluido
+
+
+def test_without_span_only_window_lines(tmp_path):
+    extra = []
+    _, mem = _run_names(tmp_path, lambda *a: (LABEL, 0.9), span=None, extra=extra)
+    assert extra == [] and mem.names == {}

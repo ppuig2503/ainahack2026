@@ -1,12 +1,11 @@
 """Noms de personatges des del diàleg.
 
-1. `needs_extraction`: filtre barat (paraula amb majúscula que no comença frase).
-2. `extract_names`: ALIA llista els noms propis de persones d'unes línies i marca si
+1. `extract_names`: ALIA llista els noms propis de persones d'unes línies i marca si
    s'adrecen a algú (`addressed`) o qui parla se'n presenta (`self`).
-3. `bind_name`: Gemini mira 1-2 fotogrames de la línia i diu a quina etiqueta del
+2. `bind_name`: Gemini mira 1-2 fotogrames de la línia i diu a quina etiqueta del
    repartiment correspon el nom (o cap). Les observacions s'acumulen a VideoMemory
    (`record_evidence`); el nom només s'activa amb prou evidència consistent.
-4. `apply_names`: a la frase final l'etiqueta es canvia pel nom amb article personal.
+3. `apply_names`: a la frase final l'etiqueta es canvia pel nom amb article personal.
 """
 
 from __future__ import annotations
@@ -25,8 +24,6 @@ from backend.app.pipeline.dialogue import DialogueLine
 log = logging.getLogger("descriu.pipeline")
 
 BINDING_KINDS = ("addressed", "self")
-WORD = re.compile(r"[\wÀ-ÿ'’·-]+")
-SENTENCE_END = ".!?…¿¡"
 VOWELS = "aeiouàèéíòóúhAEIOUÀÈÉÍÒÓÚH"
 MASCULINE = re.compile(r"\b(?:home|noi|nen)\b", re.I)
 FEMININE = re.compile(r"\b(?:dona|noia|nena)\b", re.I)
@@ -40,18 +37,6 @@ class NameMention:
     index: int  # línia (de la llista donada) on apareix
     name: str
     kind: str  # "addressed" | "self" | "other"
-
-
-def needs_extraction(text: str) -> bool:
-    """Hi ha una paraula amb majúscula inicial que no és a inici de frase."""
-    at_start = True
-    for token in re.finditer(r"\S+", text):
-        word = token.group(0)
-        letters = WORD.search(word)
-        if letters and not at_start and letters.group(0)[0].isupper():
-            return True
-        at_start = word[-1] in SENTENCE_END
-    return False
 
 
 def _parse_mentions(raw: str) -> list[NameMention]:
