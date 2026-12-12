@@ -32,13 +32,16 @@
 .drop input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .drop:focus-within { outline: 3px solid var(--ink); outline-offset: 3px; box-shadow: 0 0 0 3px var(--paper); }
 .profiles { display: grid; gap: 1.1rem; }
+.step-title { display: block; }
+.submit-row { display: grid; gap: 0.5rem; justify-items: start; }
+.note { margin-top: 0.5rem; }
 .form-error { color: var(--accent); font-weight: 600; }
-.form-error:empty { display: none; }
-.form-error::before { content: "Error: "; }
+.form-error:empty, .note:empty { display: none; }
 .form-error:focus { outline: none; }
 
 /* --- Treballant ------------------------------------------------------------ */
 .working > * { max-width: 40rem; }
+.working .form-error:focus { outline: 3px solid var(--ink); outline-offset: 3px; }
 .working progress { height: 1rem; margin-block: 1.25rem 0.5rem; }
 
 /* --- Editor ------------------------------------------------------------------- */
@@ -63,16 +66,18 @@
 .tl-ruler { position: relative; height: 1.6rem; border-bottom: 1px solid var(--rule-soft); }
 .tl-tick { position: absolute; top: 0; height: 100%; padding: 0.2rem 0 0 0.3rem; border-left: 1px solid var(--ink-2); font: 0.6875rem var(--mono); color: var(--ink-2); }
 .tl-speech { position: relative; height: 2.4rem; background: var(--paper-2); }
-.tl-speech-block { position: absolute; top: 0.55rem; bottom: 0.55rem; background: var(--ink-2); opacity: 0.55; }
+.tl-speech-block { position: absolute; top: 0.55rem; bottom: 0.55rem; background: var(--ink-2); }
 .tl-ads { position: relative; height: calc(var(--lanes, 1) * 2.6rem + 0.8rem); }
+.tl-item { position: absolute; top: calc(0.4rem + var(--lane, 0) * 2.6rem); height: 2.2rem; min-width: 1.6rem; }
 .tl-seg {
-  position: absolute; top: calc(0.4rem + var(--lane, 0) * 2.6rem); height: 2.2rem; min-width: 1.6rem; padding: 0 0.3rem;
+  display: block; width: 100%; height: 100%; padding: 0 0.3rem;
   border: 2px solid var(--accent); border-radius: 0; background: var(--accent); color: var(--on-accent);
   font: 700 0.75rem var(--mono); text-align: left; overflow: hidden; cursor: pointer;
 }
+/* Pausa: fons de paper amb fines ratlles de color i lletra P; el text manté contrast ple (tinta sobre paper). */
 .tl-seg.is-pause {
-  background: repeating-linear-gradient(135deg, var(--accent) 0 5px, var(--paper) 5px 9px);
-  color: var(--ink); text-shadow: 0 0 3px var(--paper), 0 0 3px var(--paper);
+  background: repeating-linear-gradient(135deg, var(--paper) 0 6px, var(--paper-2) 6px 8px);
+  color: var(--ink); border-width: 3px;
 }
 .tl-seg.has-problem { border-style: dashed; border-color: var(--ink); }
 .tl-seg.is-selected { outline: 3px solid var(--ink); outline-offset: 2px; }
@@ -88,9 +93,9 @@
 .new-form { display: grid; gap: 0.6rem; padding: 0.9rem 0 1.1rem; border-top: 1px solid var(--rule-soft); border-bottom: 1px solid var(--rule-soft); }
 .new-title { font: 600 var(--step-0) var(--serif); }
 .new-mode { display: flex; gap: 1.25rem; border: 0; padding: 0; margin: 0; }
-.choice.mini { grid-template-columns: auto auto; column-gap: 0.5rem; align-items: center; }
-.choice.mini strong { font: 600 0.9375rem var(--sans); }
-.choice.mini span { grid-column: auto; font-size: 0.875rem; }
+.choice.mini { grid-template-columns: auto auto auto; column-gap: 0.5rem; align-items: center; }
+.choice.mini label { font: 600 0.9375rem var(--sans); }
+.choice.mini .choice-desc { grid-column: auto; font-size: 0.875rem; }
 .choice.mini input { margin: 0; }
 .seg-list { display: grid; max-height: 70vh; overflow-y: auto; border-top: 1px solid var(--rule-soft); }
 .seg { border-bottom: 1px solid var(--rule-soft); }
@@ -107,6 +112,9 @@
 .seg-body { display: grid; gap: 0.9rem; padding: 0.25rem 0.75rem 1rem 0.75rem; }
 .seg-timing { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .seg-time { width: 6.5rem; }
+.seg-time-hint { flex-basis: 100%; }
+.seg-time-error { flex-basis: 100%; }
+.seg-time-error:empty { display: none; }
 .seg-mode { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; border: 0; padding: 0; margin: 0; }
 .seg-mode legend { padding: 0; margin-bottom: 0.4rem; width: 100%; }
 .seg-state { font-size: 0.9375rem; color: var(--ink-2); }

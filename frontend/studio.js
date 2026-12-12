@@ -7,19 +7,25 @@
   "use strict";
   const Api = window.DescriuApi;
   const E = window.DescriuEdit;
+  const A11y = window.DescriuA11y;
   const $ = (id) => document.getElementById(id);
   const views = { start: $("view-start"), working: $("view-working"), editor: $("view-editor") };
   const ALLOWED_EXT = [".mp4", ".mov", ".webm"];
-  const PROGRESS_ANNOUNCE_STEP = 0.2;
+  const BASE_TITLE = "Estudi · Descriu";
+  const CONTEXT_WARN_AT = [100, 50, 20, 0];   // caràcters restants en què s'avisa (no a cada tecla)
+  const setTitle = (state) => { document.title = state ? `${state} · ${BASE_TITLE}` : BASE_TITLE; };
 
   let cfg = { max_upload_mb: 500, max_upload_seconds: 900, context_max_chars: 2000 };
   let pickedFile = null;
   let currentUpload = null;
   let stream = null;
 
+  // Un sol h1 visible per vista; en canviar de vista el focus va al seu títol (el lector el llegeix) i el
+  // títol de la pàgina canvia. L'editor fixa el seu propi títol (nom del vídeo).
   function show(name) {
     Object.entries(views).forEach(([k, v]) => { v.hidden = k !== name; });
-    const heading = views[name].querySelector("h1, h2");
+    if (name === "start") setTitle("");
+    const heading = views[name].querySelector("h1");
     if (heading) { heading.tabIndex = -1; heading.focus({ preventScroll: false }); }
   }
 
@@ -31,10 +37,47 @@
   const fileInput = $("file");
   const drop = $("drop");
   const formError = $("form-error");
+  const fileError = $("file-error");
+  const go = $("go");
 
+  // Errors de formulari: text real «Error: …» (no contingut CSS, que no tots els lectors diuen).
   function setError(message) {
-    formError.textContent = message;
+    formError.textContent = message ? `Error: ${message}` : "";
     formError.hidden = !message;
+  }
+  // L'error del fitxer s'enllaça al camp (aria-describedby ja hi és) i el marca com a no vàlid.
+  function setFileError(message) {
+    fileError.textContent = message ? `Error: ${message}` : "";
+    fileError.hidden = !message;
+    if (message) fileInput.setAttribute("aria-invalid", "true"); else fileInput.removeAttribute("aria-invalid");
+  }
+  // El botó «Descriu» no es desactiva de veritat (no es podria enfocar ni sabríem per què): aria-disabled
+  // amb el motiu escrit al costat.
+  function setReady(ready) {
+    go.setAttribute("aria-disabled", String(!ready));
+    $("go-reason").textContent = ready ? "Llest. Prem Descriu per començar." : "Tria un vídeo per continuar.";
+  }
+  const spokenSize = (bytes) => fmtMB(bytes).replace("MB", "megabytes");
+
+  /** Durada del vídeo triat, llegint-ne només les metadades (null si el navegador no pot). */
+  function probeDuration(file) {
+    return new Promise((resolve) => {
+      const v = document.createElement("video");
+      const url = URL.createObjectURL(file);
+      let finished = false;
+      const done = (d) => {
+        if (finished) return;
+        finished = true;
+        URL.revokeObjectURL(url);
+        v.removeAttribute("src");
+        resolve(d);
+      };
+      v.preload = "metadata";
+      v.onloadedmetadata = () => done(Number.isFinite(v.duration) ? v.duration : null);
+      v.onerror = () => done(null);
+      setTimeout(() => done(null), 4000);
+      v.src = url;
+    });
   }
 
   function validateFile(file) {
@@ -45,13 +88,29 @@
     return "";
   }
 
-  function pick(file) {
+  let pickToken = 0;
+  async function pick(file) {
+    const token = ++pickToken;
     const err = file ? validateFile(file) : "";
-    setError(err);
+    setError("");
+    setFileError(err);
     pickedFile = err ? null : file;
     $("file-name").textContent = pickedFile ? `${pickedFile.name} · ${fmtMB(pickedFile.size)}` : "Cap fitxer triat.";
-    $("go").disabled = !pickedFile;
-    if (err) fileInput.value = "";
+    setReady(!!pickedFile);
+    if (err) { fileInput.value = ""; return; }
+    if (!file) return;
+    const seconds = await probeDuration(file);
+    if (token !== pickToken) return;   // s'ha triat un altre fitxer mentre es llegia
+    if (seconds != null && seconds > cfg.max_upload_seconds) {
+      pickedFile = null;
+      setReady(false);
+      fileInput.value = "";
+      $("file-name").textContent = "Cap fitxer triat.";
+      return setFileError(`El vídeo dura ${A11y.spoken(seconds)} i el límit és de ${A11y.spoken(cfg.max_upload_seconds)}.`);
+    }
+    const length = seconds != null ? ` · ${E.fmtClock(seconds)}` : "";
+    $("file-name").textContent = `${file.name} · ${fmtMB(file.size)}${length}`;
+    A11y.say(`Fitxer triat: ${file.name}, ${spokenSize(file.size)}${seconds != null ? `, durada ${A11y.spoken(seconds)}` : ""}. Ja pots prémer Descriu.`);
   }
 
   fileInput.addEventListener("change", () => pick(fileInput.files[0] || null));
@@ -61,15 +120,21 @@
     const file = e.dataTransfer && e.dataTransfer.files[0];
     if (file) pick(file);
   });
+  let lastContextLeft = Infinity;
   $("context").addEventListener("input", () => {
     const left = cfg.context_max_chars - $("context").value.length;
     $("context-count").textContent = left < 200 ? `${left} caràcters restants` : "";
+    // El recompte es veu a cada tecla, però només s'anuncia en creuar un llindar.
+    const crossed = CONTEXT_WARN_AT.find((n) => lastContextLeft > n && left <= n);
+    if (crossed !== undefined) A11y.say(crossed === 0 ? "Has arribat al límit de caràcters." : `Queden ${crossed} caràcters.`);
+    lastContextLeft = left;
   });
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
-    if (!pickedFile) { setError("Tria primer un vídeo."); return fileInput.focus(); }
+    if (!pickedFile) { setFileError("Tria primer un vídeo."); return fileInput.focus(); }
     setError("");
+    setFileError("");
     const profile = form.querySelector('input[name="profile"]:checked').value;
     startWorking("Pujant el vídeo", { upload: true });
     currentUpload = Api.upload(pickedFile, {
@@ -84,39 +149,53 @@
     } catch (err) {
       if (err.aborted) return show("start");
       show("start");
+      setTitle("Error");
       setError(err.message);
-      $("form-error").focus();
+      formError.focus();   // el focus al missatge el fa llegir: no cal regió assertiva
     }
   });
 
   // --- Vista 2: treballant ---------------------------------------------------------------------
-  let lastAnnounced = -1;
+  const workAnnouncer = A11y.progressAnnouncer({ step: 0.25 });
+  let workPhase = "";
   function startWorking(title) {
     show("working");
     $("work-title").textContent = title;
-    lastAnnounced = -1;
+    setTitle("Processant…");
+    workPhase = "";
     $("work-retry").hidden = true;
     $("work-cancel").hidden = false;
     $("work-error").hidden = true;
+    $("work-bar").removeAttribute("aria-valuetext");
     setProgress(0, "Començant…", title);
   }
 
-  function setProgress(fraction, text, announceText) {
+  // El text i la barra es mouen sempre; el lector només sent l'inici de cada fase, cada 25 % i el final.
+  function setProgress(fraction, text, phaseLabel) {
     const bar = $("work-bar");
     if (fraction == null) bar.removeAttribute("value"); else bar.value = fraction;
     $("work-text").textContent = text;
-    if (announceText && (fraction == null || fraction === 0 || fraction - lastAnnounced >= PROGRESS_ANNOUNCE_STEP || fraction >= 1)) {
-      lastAnnounced = fraction == null ? lastAnnounced : fraction;
-      $("work-live").textContent = announceText + (fraction != null ? `: ${Math.round(fraction * 100)} %` : "…");
+    if (!phaseLabel) return;
+    if (phaseLabel !== workPhase) {
+      workPhase = phaseLabel;
+      workAnnouncer.reset();
+      if (fraction == null) A11y.say(`${phaseLabel}…`);
+    }
+    const pct = workAnnouncer.next(fraction);
+    if (pct !== null) {
+      bar.setAttribute("aria-valuetext", `${phaseLabel}: ${pct} %`);
+      A11y.say(`${phaseLabel}: ${pct} %`);
     }
   }
 
   function workError(message) {
-    $("work-error").textContent = message;
-    $("work-error").hidden = false;
+    const el = $("work-error");
+    el.textContent = `Error: ${message}`;
+    el.hidden = false;
     $("work-retry").hidden = false;
     $("work-cancel").hidden = true;
-    $("work-live").textContent = message;
+    setTitle("Error");
+    el.focus();   // el botó que tenia el focus (Cancel·la) s'ha amagat: el focus va al missatge, que es llegeix
   }
 
   $("work-cancel").addEventListener("click", () => {
@@ -174,9 +253,10 @@
     const [state, manifest] = await Promise.all([Api.project(videoId), Api.manifest(videoId)]);
     show("editor");
     window.DescriuEditor.open(state.project, manifest, state.speech, state.can_restore);
-    if (failedChunks) {
-      $("editor-status").textContent = `Atenció: ${failedChunks} trams del vídeo no s'han pogut descriure. Hi pots afegir descripcions a mà.`;
-    }
+    const n = manifest.segments.length;
+    const note = failedChunks ? ` Atenció: ${failedChunks} trams del vídeo no s'han pogut descriure. Hi pots afegir descripcions a mà.` : "";
+    $("editor-status").textContent = note.trim();
+    A11y.say(`Llest. ${n === 1 ? "1 descripció" : `${n} descripcions`} per revisar.${note}`);
   }
 
   async function openProject(id) {
@@ -186,7 +266,9 @@
       await process(state.project);
     } catch (err) {
       show("start");
+      setTitle("Error");
       setError(err.message);
+      formError.focus();
     }
   }
 
@@ -202,7 +284,7 @@
         a.textContent = p.filename.replace(/\.mp4$/i, "");
         const meta = document.createElement("span");
         meta.className = "mono muted";
-        meta.textContent = ` · ${E.fmtClock(p.duration)} · ${p.profile === "brief" ? "breu" : "extensa"}`;
+        meta.textContent = ` · ${A11y.spoken(p.duration)} · perfil ${p.profile === "brief" ? "breu" : "extens"}`;
         li.append(a, meta);
         return li;
       }));
@@ -218,6 +300,7 @@
         if (desc) desc.textContent = p.description;
       }
     } catch { $("limits").textContent = "MP4, MOV o WebM."; }
+    setReady(false);
     const id = new URLSearchParams(location.search).get("v");
     if (id) return openProject(id);
     loadProjects();
