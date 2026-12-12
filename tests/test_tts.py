@@ -47,7 +47,7 @@ class SpeakTests(unittest.TestCase):
         with mock.patch.object(tts_mod.aina, "tts", return_value=make_wav(2.0, 0.0)) as m:
             res = tts_mod.speak("Hola", 3.0)
         self.assertTrue(res.fits)
-        self.assertEqual(res.speed, 1.15)
+        self.assertEqual(res.speed, 1.4)
         self.assertEqual(m.call_count, 1)
 
     def test_pause_is_single_call(self):
@@ -61,9 +61,9 @@ class SpeakTests(unittest.TestCase):
         with mock.patch.object(tts_mod.aina, "tts", side_effect=waves) as m:
             res = tts_mod.speak("Hola", 3.0)
         self.assertEqual(m.call_count, 2)
-        self.assertEqual(m.call_args.kwargs["speed"], 1.15)
+        self.assertEqual(m.call_args.kwargs["speed"], 1.4)
         self.assertTrue(res.fits)
-        self.assertEqual(res.speed, 1.15)
+        self.assertEqual(res.speed, 1.4)
 
     def test_shortens_when_speed_is_not_enough(self):
         waves = [make_wav(5.0, 0.0), make_wav(2.5, 0.0)]
@@ -75,7 +75,7 @@ class SpeakTests(unittest.TestCase):
         self.assertTrue(res.fits)
 
     def test_still_too_long_is_not_fit(self):
-        waves = [make_wav(5.0, 0.0), make_wav(4.0, 0.0)]
+        waves = [make_wav(5.0, 0.0), make_wav(4.0, 0.0), make_wav(4.0, 0.0)]
         with mock.patch.object(tts_mod.aina, "tts", side_effect=waves), \
                 mock.patch.object(tts_mod.write, "shorten", return_value="Curta"):
             res = tts_mod.speak("Text llarg", 3.0)
