@@ -7,14 +7,15 @@
 CatDecide responde cuatro preguntas sobre el `estat` (JSON); `apply_rules` las
 convierte en una Decision sin red, de modo que las reglas se prueban aparte.
 
-Reglas: solo la certeza de `aporta` dispara revisión (si es dudosa, se describe
-y se marca review); la pausa exige `pausa` cierta con su propio umbral de
+Reglas: la certeza de `aporta` solo marca revisión; una descripción normal con
+confianza menor que SAY_MIN_CONFIDENCE no se dice (la clave y la apertura sí); la pausa exige `pausa` cierta con su propio umbral de
 confianza (DECIDE_PAUSE_MIN_CONFIDENCE) e importancia máxima.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 from typing import Literal
 
 from pydantic import BaseModel
@@ -26,9 +27,12 @@ from backend.app.config import (
     DECIDE_MIN_CONFIDENCE,
     DECIDE_PAUSE_MIN_CONFIDENCE,
     DECIDE_SHORT_GAP_SECONDS,
+    SAY_MIN_CONFIDENCE,
 )
 from backend.app.pipeline.gaps import Gap
 from backend.app.pipeline.vision import VisionResult
+
+log = logging.getLogger("descriu.pipeline")
 
 # Importancia a partir de la cual se describe siempre (0-3).
 HIGH_IMPORTANCE = 2
@@ -145,19 +149,24 @@ def _should_describe(aporta: DecideAnswer, importance: int,
 
 
 def apply_rules(answers: dict[str, DecideAnswer], gap: Gap,
-                prev: PrevDescription | None) -> Decision:
+                prev: PrevDescription | None, description: str = "") -> Decision:
     missing = [key for key in QUESTIONS if key not in answers]
     if missing:
         raise KeyError(f"CatDecide no ha respost: {', '.join(missing)}")
     importance = int(answers["importancia"]["choice"])
     review = not _is_sure(answers["aporta"])
-    describe = review or _should_describe(answers["aporta"], importance, gap, prev)
+    confidence = answers["aporta"]["confidence"]
+    describe = _should_describe(answers["aporta"], importance, gap, prev)
+    if describe and confidence < SAY_MIN_CONFIDENCE:
+        log.info("descripció descartada per confiança %.2f < %.2f a %.2f-%.2f s: %s",
+                 confidence, SAY_MIN_CONFIDENCE, gap.start, gap.end, description)
+        describe = False
     pause = _wants_pause(answers["pausa"]) and importance == MAX_IMPORTANCE
     return Decision(
         describe=describe,
         review=review,
         mode="pause" if pause else "duck",
-        confidence=answers["aporta"]["confidence"],
+        confidence=confidence,
         importance=importance,
         tipo=answers["tipo"]["choice"],
     )
@@ -167,4 +176,4 @@ def decide(gap: Gap, vision: VisionResult, context: str = "",
            prev: PrevDescription | None = None) -> Decision:
     state = build_state(gap, vision, context, prev)
     answers = aina.decide(state, QUESTIONS)
-    return apply_rules(answers, gap, prev)
+    return apply_rules(answers, gap, prev, vision.description)

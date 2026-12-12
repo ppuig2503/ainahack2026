@@ -56,6 +56,9 @@ DECIDE_LONG_GAP_SECONDS: float = 10.0
 DECIDE_MIN_CONFIDENCE: float = 0.8
 # Umbral propio de pausa: su confianza cae en ~0.6-0.7; T17 lo calibra.
 DECIDE_PAUSE_MIN_CONFIDENCE: float = 0.6
+# Confianza mínima de CatDecide para decir una descripción normal (no clave ni apertura):
+# segmentos no clave con confianza menor no se dicen.
+SAY_MIN_CONFIDENCE: float = 0.85
 # Descripción inicial: un hueco que empieza antes de OPENING_MERGE_SECONDS se convierte en la
 # apertura; si no, se inserta una apertura de OPENING_SPAN_SECONDS en t=0.
 OPENING_MERGE_SECONDS: float = 1.0
@@ -154,8 +157,10 @@ WRITE_MAX_TOKENS: int = 120
 MIN_ON_SCREEN_LETTERS: int = 3
 WRITE_WORD_MARGIN: int = 2
 WRITE_MAX_SHORTEN_TRIES: int = 2
+# Speed base de Matxa con el que se sintetiza primero, y mínimo al acelerar (T13).
+TTS_BASE_SPEED: float = 1.4
 # Speed máximo de Matxa antes de acortar el texto (T13).
-TTS_MAX_SPEED: float = 1.2
+TTS_MAX_SPEED: float = 1.5
 # Paso de redondeo del speed (hacia arriba) y recorte de silencios del WAV.
 TTS_SPEED_STEP: float = 0.05
 TTS_SILENCE_DB: float = -40.0

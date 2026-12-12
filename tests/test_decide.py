@@ -1,7 +1,9 @@
 """T11: reglas de decisión (sin red)."""
 
+import asyncio
 import json
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from backend.app.pipeline import decide as decide_mod
@@ -52,10 +54,26 @@ class ApplyRulesTests(unittest.TestCase):
         self.assertTrue(d.describe)
         self.assertTrue(apply_rules(answers(importancia="0"), make_gap(duration=6.0), None).describe)
 
-    def test_undecided_aporta_forces_describe_and_review(self):
-        d = apply_rules(answers(aporta="false", undecided=("aporta",), undecided_conf=0.5), make_gap(), None)
-        self.assertTrue(d.describe)
+    def test_unsure_aporta_is_not_described_and_reviewed(self):
+        d = apply_rules(answers(aporta="true", undecided=("aporta",), undecided_conf=0.5), make_gap(), None)
+        self.assertFalse(d.describe)
         self.assertTrue(d.review)
+
+    def test_low_confidence_normal_decision_is_not_described(self):
+        d = apply_rules(answers(importancia="3", conf=0.84), make_gap(), None, "Una dona obre la porta")
+        self.assertFalse(d.describe)
+        self.assertEqual(d.confidence, 0.84)
+
+    def test_high_confidence_decision_is_described(self):
+        d = apply_rules(answers(importancia="3", conf=0.85), make_gap(), None, "Una dona obre la porta")
+        self.assertTrue(d.describe)
+        self.assertFalse(d.review)
+
+    def test_low_confidence_is_logged_with_text_and_time(self):
+        with self.assertLogs("descriu.pipeline", level="INFO") as logs:
+            apply_rules(answers(importancia="3", conf=0.5), make_gap(start=20.0, duration=5.0), None, "Pluja")
+        self.assertIn("Pluja", logs.output[0])
+        self.assertIn("20.00-25.00", logs.output[0])
 
     def test_undecided_others_do_not_review(self):
         for key in ("importancia", "tipo", "pausa"):
@@ -87,6 +105,32 @@ class ApplyRulesTests(unittest.TestCase):
         del partial["pausa"]
         with self.assertRaisesRegex(KeyError, "pausa"):
             apply_rules(partial, make_gap(), None)
+
+
+class ExemptFromConfidenceTests(unittest.TestCase):
+    def test_key_moment_is_said_without_catdecide(self):
+        from backend.app.pipeline.event_engine import key_decision
+        self.assertTrue(key_decision().describe)
+
+    def test_opening_is_said_even_with_low_confidence_answers(self):
+        from backend.app.pipeline import orchestrator as orch
+        from backend.app.pipeline import stubs
+        from backend.app.pipeline.opening import add_opening
+        from backend.app.pipeline.ingest import IngestResult
+        ing = IngestResult("fake", Path("fake.mp4"), Path("a.wav"), 30.0, [Shot(0.0, 30.0)])
+        gap = add_opening([], ing)[0]
+        steps = orch.offline_steps()
+        steps.decide = lambda *a: apply_rules(answers(importancia="0", conf=0.2), gap, None)
+        dec = asyncio.run(orch._decide(steps, gap, stubs.vision_stub(gap), "", None, {}, [False], 0))
+        self.assertTrue(dec.describe)
+
+    def test_high_confidence_normal_gap_is_described_via_decide(self):
+        from backend.app.pipeline import orchestrator as orch
+        from backend.app.pipeline import stubs
+        steps = orch.offline_steps()
+        steps.decide = lambda gap, vis, ctx, prev: apply_rules(answers(importancia="3", conf=0.9), gap, prev)
+        dec = asyncio.run(orch._decide(steps, make_gap(), stubs.vision_stub(make_gap()), "", None, {}, [False], 0))
+        self.assertTrue(dec.describe)
 
 
 class StateAndDecideTests(unittest.TestCase):
