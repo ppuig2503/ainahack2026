@@ -89,6 +89,11 @@ def build_prompt(vision: VisionResult, decision: Decision,
             f"els menciona): {', '.join(names)}. Posa l'article personal correcte («en Goku», "
             "«la Bulma») només si encaixa. No anomenis ningú que no aparegui a la descripció."
         )
+    if vision.people:
+        fixed = "; ".join(f"'{p.label}' → «{p.label_ca}»" for p in vision.people if p.label and p.label_ca)
+        if fixed:
+            user += ("\nEtiquetes fixes (fes-les servir tal qual si la descripció parla d'aquestes "
+                     f"persones): {fixed}.")
     return [{"role": "system", "content": system},
             {"role": "user", "content": user}]
 

@@ -39,7 +39,7 @@ from .schemas import StreamSegment, stream_segment_id
 
 log = logging.getLogger("descriu.chunks")
 
-PREPARED_VERSION = 2
+PREPARED_VERSION = 3  # la ficha guardada cambia de formato
 TAIL_TOLERANCE = 0.5  # s
 _STAGES = ("vision", "decide", "write", "speak")
 
@@ -92,11 +92,12 @@ class ChunkResult:
     segments: list[StreamSegment] = field(default_factory=list)
     error: str | None = None
     timings: dict[str, Any] = field(default_factory=dict)
+    people: list[dict[str, Any]] = field(default_factory=list)
 
     def to_json(self) -> dict[str, Any]:
         return {"n": self.n, "start": self.start, "end": self.end, "status": self.status,
                 "segments": [s.model_dump() for s in self.segments], "error": self.error,
-                "timings": self.timings}
+                "timings": self.timings, "people": self.people}
 
 
 # --- utilidades de caché -----------------------------------------------------
@@ -176,6 +177,10 @@ async def prepare(video_id: str, video_path: str | Path, *, min_gap: float = MIN
     chunk_seconds = chunk_seconds or settings.chunk_seconds
     key = _prepared_key(video_path, min_gap, steps)
     if hit := _load_prepared(video_id, video_path, key, chunk_seconds, cache_dir):
+        if hit.sheet is None and "vision" not in steps.stubbed:
+            # Sin ficha guardada (quizá falló Gemini): se reintenta; si sale, queda en sheet.json.
+            hit.sheet = await asyncio.to_thread(ctx.load_or_build_sheet, video_id, video_path, hit.duration,
+                                                use_gemini=True, cache_dir=cache_dir)
         return hit
     async with _lock(video_id):
         if hit := _load_prepared(video_id, video_path, key, chunk_seconds, cache_dir):
@@ -232,7 +237,7 @@ def load_chunk(prep: Prepared, n: int, params: dict[str, Any], cache_dir: Path |
             return None
         res = ChunkResult(data["n"], data["start"], data["end"], data["status"],
                           [StreamSegment.model_validate(s) for s in data["segments"]],
-                          data.get("error"), data.get("timings", {}))
+                          data.get("error"), data.get("timings", {}), list(data.get("people") or []))
     except (OSError, ValueError, KeyError, TypeError):
         return None
     out = _dir(prep.video_id, cache_dir)
@@ -273,16 +278,29 @@ def _place(prep: Prepared, results: list, cache_dir: Path | None) -> list[Stream
     return segments
 
 
-def _introduced(prep: Prepared, n: int, params: dict[str, Any], cache_dir: Path | None) -> list[str]:
-    """Personajes de la ficha ya nombrados en los trozos anteriores terminados en caché."""
-    if not ctx.reliable(prep.sheet):
-        return []
-    texts = []
+KNOWN_PEOPLE_MAX = 8
+
+
+def _memory(prep: Prepared, n: int, params: dict[str, Any],
+            cache_dir: Path | None) -> tuple[list[str], list[str]]:
+    """(personajes ya nombrados, etiquetas de personas sin nombre) de los trozos anteriores en caché."""
+    texts: list[str] = []
+    people: dict[str, None] = {}
     for k in range(n):
         res = load_chunk(prep, k, params, cache_dir)
         if res is not None and res.status == "done":
             texts += [s.text.get("ca", "") for s in res.segments]
-    return ctx.introduced_names(prep.sheet, texts)
+            for p in res.people:
+                if label := str(p.get("label", "")).strip():
+                    people.pop(label, None)  # dedup conservando el orden de más reciente
+                    people[label] = None
+    introduced = ctx.introduced_names(prep.sheet, texts) if ctx.reliable(prep.sheet) else []
+    return introduced, list(people)[-KNOWN_PEOPLE_MAX:]
+
+
+def _introduced(prep: Prepared, n: int, params: dict[str, Any], cache_dir: Path | None) -> list[str]:
+    """Personajes de la ficha ya nombrados en los trozos anteriores terminados en caché."""
+    return _memory(prep, n, params, cache_dir)[0]
 
 
 async def process_chunk(prep: Prepared, n: int, *, steps: Steps, params: dict[str, Any],
@@ -301,15 +319,20 @@ async def process_chunk(prep: Prepared, n: int, *, steps: Steps, params: dict[st
             last = before.segments[-1]
             prev = PrevDescription(text=last.text["ca"], end=last.end)
         ing = dataclasses.replace(prep.ing, video_id=prep.video_id)
-        hint = ctx.with_introduced(ctx.vision_hint(prep.sheet), _introduced(prep, n, params, cache_dir))
+        introduced, known_people = _memory(prep, n, params, cache_dir)
+        hint = ctx.with_introduced(ctx.vision_hint(prep.sheet), introduced)
+        fix = (lambda t: ctx.fix_names(t, prep.sheet, introduced)) if ctx.reliable(prep.sheet) else None
+        people: list[dict[str, Any]] = []
         results, per_gap = await process_gaps(ing, prep.gaps_in(n), steps, prep.context, prev=prev, sem=sem,
                                               cache_dir=cache_dir, sheet_hint=hint,
-                                              names=tuple(ctx.writer_names(prep.sheet)))
+                                              names=tuple(ctx.writer_names(prep.sheet)),
+                                              known_people=tuple(known_people), people_out=people, fix=fix)
+        uniq = {p["label"]: p for p in people if p.get("label")}
         segments = _place(prep, results, cache_dir)
         stages = {k: round(sum(g.get(k, 0.0) for g in per_gap), 3) for k in _STAGES}
         res = ChunkResult(n, start, end, "done", segments, None,
                           {"wall": round(time.perf_counter() - t0, 3), "stages": stages,
-                           "n_gaps": len(per_gap), "n_segments": len(segments)})
+                           "n_gaps": len(per_gap), "n_segments": len(segments)}, list(uniq.values()))
         log.info("chunk %d [%.1f-%.1f s]: %d segmentos en %.2f s (vision %.2f, decide %.2f, write %.2f, speak %.2f)",
                  n, start, end, len(segments), res.timings["wall"], *(stages[k] for k in _STAGES))
     except Exception as exc:  # noqa: BLE001

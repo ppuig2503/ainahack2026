@@ -15,7 +15,7 @@ import logging
 import re
 import urllib.request
 from pathlib import Path
-from typing import Any, Callable, Literal
+from typing import Any, Callable, Iterable, Literal
 
 from pydantic import BaseModel, Field
 
@@ -25,7 +25,7 @@ from .vision import _extract_one
 
 log = logging.getLogger("descriu.context")
 
-SHEET_VERSION = 2
+SHEET_VERSION = 3
 DESC_MAX_CHARS = 2000
 SUBS_MAX_CHARS = 3000
 SUBS_TIMEOUT = 15  # s
@@ -38,6 +38,8 @@ class Character(BaseModel):
     name_ca: str = ""
     appearance: str = ""
     confidence: float = 0.0
+    gender: str = ""  # "m" | "f" | "" (desconocido)
+    short_ca: str = ""  # nombre corto habitual («Goku» para «Son Goku»); vacío = igual que name_ca
 
 
 class VideoSheet(BaseModel):
@@ -57,8 +59,10 @@ _SHEET_SCHEMA = {
         "characters": {"type": "array", "items": {
             "type": "object",
             "properties": {"name": {"type": "string"}, "name_ca": {"type": "string"},
-                           "appearance": {"type": "string"}, "confidence": {"type": "number"}},
-            "required": ["name", "name_ca", "appearance", "confidence"]}},
+                           "appearance": {"type": "string"}, "confidence": {"type": "number"},
+                           "gender": {"type": "string", "enum": ["m", "f", "unknown"]},
+                           "short_ca": {"type": "string"}},
+            "required": ["name", "name_ca", "appearance", "confidence", "gender", "short_ca"]}},
     },
     "required": ["work", "summary", "setting", "tone", "characters"],
 }
@@ -155,6 +159,8 @@ def build_prompt(meta: dict) -> str:
         "For each character give: name (as commonly known), name_ca (the form used in Catalan, "
         "e.g. 'Son Goku'), appearance (short visual description in English that allows recognising "
         "them: hair, clothes, colors), confidence.",
+        "Also give for each character: gender ('m' or 'f', only if clearly known; otherwise 'unknown') and short_ca (the short name by which they are normally called in Catalan, e.g. "
+        "'Goku' for 'Son Goku'; empty if the same as name_ca).",
         "Also give: summary (one sentence), setting (place/time), tone (e.g. comedic, action).",
         "Metadata (JSON):\n" + json.dumps({k: v for k, v in meta.items() if v}, ensure_ascii=False),
     ]
@@ -165,7 +171,10 @@ def build_sheet(meta: dict, frames: list[Path]) -> VideoSheet:
     """Una llamada a Gemini con los metadatos y los fotogramas."""
     raw = describe_images(frames, build_prompt(meta), response_schema=_SHEET_SCHEMA)
     sheet = VideoSheet.model_validate_json(raw)
-    return sheet.model_copy(update={"source": "auto"})
+    # Gemini no admite "" en un enum: "unknown" -> "" (desconocido).
+    chars = [c.model_copy(update={"gender": c.gender if c.gender in ("m", "f") else ""})
+             for c in sheet.characters]
+    return sheet.model_copy(update={"source": "auto", "characters": chars})
 
 
 def _sheet_frames(video_path: Path, duration: float, out_dir: Path) -> list[Path]:
@@ -266,13 +275,75 @@ def writer_names(sheet: VideoSheet | None) -> list[str]:
     return seen
 
 
+def _word_in(word: str, blob: str) -> bool:
+    return bool(word) and re.search(rf"(?<!\w){re.escape(word.casefold())}(?!\w)", blob) is not None
+
+
 def introduced_names(sheet: VideoSheet | None, texts: list[str]) -> list[str]:
     """Nombres de la ficha que ya aparecen en los textos de trozos anteriores."""
     blob = " ".join(texts).casefold()
-    # Cuenta el nombre completo o su última palabra («Son Goku» -> «en Goku»).
-    return [n for n in writer_names(sheet)
-            if n.casefold() in blob or (len(last := n.split()[-1]) >= 3
-                                        and re.search(rf"\b{re.escape(last.casefold())}\b", blob))]
+    out: list[str] = []
+    for c in reliable(sheet):
+        n = (c.name_ca or c.name).strip()
+        last = n.split()[-1] if n.split() else ""
+        # Cuenta el nombre completo, el corto o la última palabra («Son Goku» -> «en Goku»).
+        if n not in out and (n.casefold() in blob or _word_in(c.short_ca.strip(), blob)
+                             or (len(last) >= 3 and _word_in(last, blob))):
+            out.append(n)
+    return out
+
+
+_ARTICLE = r"(?:(?:en|na|la|el)\s+|l['\u2019])"
+_VOWELS = "aeiouàèéíòóúïüh"
+
+
+def _article(gender: str, form: str) -> str:
+    if form[:1].casefold() in _VOWELS:
+        return "l'"
+    return "en " if gender == "m" else "la "
+
+
+def fix_names(text: str, sheet: VideoSheet | None, introduced: Iterable[str] = ()) -> str:
+    """Artículos coherentes y nombre completo/corto según si el personaje ya se ha presentado.
+
+    Determinista; solo toca las menciones de personajes fiables de la ficha.
+    """
+    chars = reliable(sheet)
+    if not text or not chars or text.startswith("Apareix el text:"):
+        return text  # el texto en pantalla se lee literal
+    seen = {n.strip().casefold() for n in introduced}
+    forms: dict[str, Character] = {}
+    for c in chars:
+        full = (c.name_ca or c.name).strip()
+        for f in (full, c.short_ca.strip()):
+            if f:
+                forms.setdefault(f.casefold(), c)
+    alt = "|".join(re.escape(f) for f in sorted(forms, key=len, reverse=True))
+    rx = re.compile(rf"(?<!\w)(?:(de)\s+)?({_ARTICLE})?({alt})(?!\w)", re.IGNORECASE)
+
+    def sub(m: re.Match) -> str:
+        c = forms[m.group(3).casefold()]
+        full = (c.name_ca or c.name).strip()
+        key = full.casefold()
+        form = (c.short_ca.strip() or full) if key in seen else full
+        seen.add(key)
+        de, art = m.group(1), m.group(2)
+        if c.gender in ("m", "f"):
+            art_new = _article(c.gender, form)
+            if de:
+                out = "d'en " if art_new == "en " else f"de {art_new}"
+            else:
+                out = art_new
+            out += form
+        else:
+            out = (f"{de} " if de else "") + (art or "") + form
+        start = m.start()
+        before = text[:start].rstrip()
+        if not before or before[-1] in ".!?":
+            out = out[:1].upper() + out[1:]
+        return out
+
+    return rx.sub(sub, text)
 
 
 def with_introduced(hint: str, names: list[str]) -> str:

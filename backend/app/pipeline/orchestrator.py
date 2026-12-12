@@ -40,7 +40,7 @@ from .write import budget_words
 
 log = logging.getLogger("descriu.pipeline")
 
-PIPELINE_VERSION = 2
+PIPELINE_VERSION = 3
 ATTEMPTS = 3
 BACKOFF = 0.5  # s; se duplica en cada reintento (0,5 / 1 / 2)
 NO_RETRY = (FileNotFoundError, MissingAinaKeyError, MissingGeminiKeyError)
@@ -58,13 +58,15 @@ class Steps:
     stubbed: list[str] = field(default_factory=list)
 
 
-def _real_vision(video: Path, gap: Gap, context: str, frames_dir: Path, sheet_hint: str = "") -> VisionResult:
+def _real_vision(video: Path, gap: Gap, context: str, frames_dir: Path, sheet_hint: str = "",
+                 known_people: tuple[str, ...] = ()) -> VisionResult:
     from .vision import describe, extract_frames
 
-    return describe(gap, extract_frames(video, gap, frames_dir), context, sheet_hint)
+    return describe(gap, extract_frames(video, gap, frames_dir), context, sheet_hint, known_people)
 
 
-def _stub_vision(video: Path, gap: Gap, context: str, frames_dir: Path, sheet_hint: str = "") -> VisionResult:
+def _stub_vision(video: Path, gap: Gap, context: str, frames_dir: Path, sheet_hint: str = "",
+                 known_people: tuple[str, ...] = ()) -> VisionResult:
     return stubs.vision_stub(gap)
 
 
@@ -186,8 +188,10 @@ async def _run(video_path: Path, min_gap: float, steps: Steps, cache_dir: Path |
     )
     log.info("%s: %d huecos (min_gap=%.1f s)", ing.video_id, len(gaps), min_gap)
 
+    fix = (lambda t: ctx.fix_names(t, sheet, ())) if ctx.reliable(sheet) else None
     results, per_gap = await process_gaps(ing, gaps, steps, context, cache_dir=cache_dir,
-                                           sheet_hint=ctx.vision_hint(sheet), names=tuple(ctx.writer_names(sheet)))
+                                           sheet_hint=ctx.vision_hint(sheet), names=tuple(ctx.writer_names(sheet)),
+                                           fix=fix)
     segments = _build_segments(results, ing.video_id, ing.duration, out_dir)
     manifest = Manifest(video_id=ing.video_id, duration=ing.duration, segments=segments)
 
@@ -204,12 +208,16 @@ async def _run(video_path: Path, min_gap: float, steps: Steps, cache_dir: Path |
 async def process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = "", *,
                        prev: PrevDescription | None = None, sem: asyncio.Semaphore | None = None,
                        cache_dir: Path | None = None, sheet_hint: str = "", names: tuple[str, ...] = (),
+                       known_people: tuple[str, ...] = (), people_out: list | None = None,
+                       fix: Callable[[str], str] | None = None,
                        ) -> tuple[list[tuple[Gap, str, Any, Decision]], list[dict[str, Any]]]:
     """Visión (paralelo) -> decisión (serie, encadenando `prev`) -> redacción + voz (paralelo).
 
     Devuelve los resultados de los huecos que produjeron audio (la forma que espera
     `_build_segments`) y los tiempos por hueco. `sheet_hint` (visión) y `names` (redacción) vienen
-    de la ficha de contexto; solo se pasan a los pasos si no están vacíos. `sem` permite compartir el límite de
+    de la ficha de contexto; solo se pasan a los pasos si no están vacíos (igual que `known_people`,
+    etiquetas de personas sin nombre de trozos anteriores). `people_out` recibe los `people` de todas las
+    visiones; `fix` corrige el texto en catalán tras redactar y antes de la voz. `sem` permite compartir el límite de
     llamadas a modelos entre varios trozos; por defecto se crea uno propio.
     """
     out_dir = cache.video_dir(ing.video_id, cache_dir)
@@ -225,7 +233,12 @@ async def process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = "
     async def see(i: int, gap: Gap) -> VisionResult:
         async with sem:
             try:
-                vision_fn = functools.partial(steps.vision, sheet_hint=sheet_hint) if sheet_hint else steps.vision
+                kw: dict[str, Any] = {}
+                if sheet_hint:
+                    kw["sheet_hint"] = sheet_hint
+                if known_people:
+                    kw["known_people"] = tuple(known_people)
+                vision_fn = functools.partial(steps.vision, **kw) if kw else steps.vision
                 return await _call("vision", vision_fn, ing.video_path, gap, context,
                                    out_dir / "frames", timing=per_gap[i])
             except Exception as exc:  # noqa: BLE001
@@ -234,6 +247,9 @@ async def process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = "
                 return stubs.vision_stub(gap)
 
     visions = await asyncio.gather(*(see(i, g) for i, g in enumerate(gaps)))
+    if people_out is not None:
+        for v in visions:
+            people_out += [p.model_dump() for p in getattr(v, "people", [])]
 
     decisions: list[Decision] = []
     for i, gap in enumerate(gaps):  # en serie: `prev` es la última descripción realmente decidida
@@ -246,7 +262,7 @@ async def process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = "
         if not decisions[i].describe:
             return None
         async with sem:
-            return await _write_speak(steps, gap, visions[i], decisions[i], per_gap[i], i, names)
+            return await _write_speak(steps, gap, visions[i], decisions[i], per_gap[i], i, names, fix)
 
     results = [r for r in await asyncio.gather(*(finish(i, g) for i, g in enumerate(gaps))) if r]
     return results, per_gap
@@ -269,7 +285,8 @@ async def _decide(steps: Steps, gap: Gap, vis: VisionResult, context: str,
 
 async def _write_speak(steps: Steps, gap: Gap, vis: VisionResult, dec: Decision,
                        timing: dict[str, float], i: int,
-                       names: tuple[str, ...] = ()) -> tuple[Gap, str, Any, Decision] | None:
+                       names: tuple[str, ...] = (),
+                       fix: Callable[[str], str] | None = None) -> tuple[Gap, str, Any, Decision] | None:
     """Redacta y locuta; el texto devuelto es el realmente locutado (puede venir acortado)."""
     budget = budget_words(gap, dec.mode)
     max_seconds = gap.duration if dec.mode == "duck" else None
@@ -279,6 +296,11 @@ async def _write_speak(steps: Steps, gap: Gap, vis: VisionResult, dec: Decision,
         if not text.strip():
             log.info("write devolvió texto vacío en hueco %d: se omite", i)
             return None
+        if fix is not None:
+            try:
+                text = fix(text)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("fix_names falló en hueco %d: %s; se deja el texto sin cambiar", i, exc)
         audio = await _call("speak", steps.speak, text, max_seconds, timing=timing)
     except Exception as exc:  # noqa: BLE001
         log.error("write/speak falló en hueco %d: se descarta: %s", i, exc)
