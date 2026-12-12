@@ -260,3 +260,19 @@ class CastLabelTests(unittest.TestCase):
     def test_generic_followed_by_description_untouched(self):
         self.assertEqual(write_mod.apply_cast_labels("Un home amb jaqueta verda seu.", self.CAST),
                          "Un home amb jaqueta verda seu.")
+
+    def test_bare_definite_replaced_when_unique(self):
+        self.assertEqual(write_mod.apply_cast_labels("L'home agafa dues espelmes.", self.CAST),
+                         "L'home de la camisa grisa agafa dues espelmes.")
+
+    def test_two_bare_occurrences_become_indefinite(self):
+        out = write_mod.apply_cast_labels("L'home surt i l'home entra amb camisa.", self.CAST)
+        self.assertEqual(out, "Un home surt i un altre home entra amb camisa.")
+
+    def test_two_male_labels_make_bare_indefinite(self):
+        two = self.CAST + ["l'home de la jaqueta blava"]
+        self.assertEqual(write_mod.apply_cast_labels("L'home surt.", two), "Un home surt.")
+
+    def test_existing_label_is_kept(self):
+        self.assertEqual(write_mod.apply_cast_labels("L'home de la camisa grisa surt.", self.CAST),
+                         "L'home de la camisa grisa surt.")

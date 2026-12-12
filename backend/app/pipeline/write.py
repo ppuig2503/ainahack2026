@@ -45,7 +45,8 @@ SYSTEM_PROMPT = (
     "«un home» o «una dona»). Fes servir NOMÉS fets presents a la descripció: no "
     "afegeixis objectes, causes, conseqüències ni detalls que no hi siguin; en "
     "cas de dubte, ometeix-ho. Respon només amb la frase, sense cometes ni "
-    "explicacions."
+    "explicacions. Mai no escriguis «l'home» ni «la dona» tot sols: o «un home»/«una dona» "
+    "o l'etiqueta completa."
 )
 
 CAST_RULE = (
@@ -53,14 +54,15 @@ CAST_RULE = (
     "una d'aquestes, usa EXACTAMENT la seva etiqueta; no diguis «un home» ni «una dona» si hi ha "
     "etiqueta. Si és una persona nova, fes servir una etiqueta curta pel seu aspecte "
     "(p. ex. «l'home de la camisa grisa»). Exemple: amb l'etiqueta «l'home de la camisa grisa», "
-    "escriu «L'home de la camisa grisa obre la porta.», no «Un home obre la porta.»."
+    "escriu l'etiqueta sempre sencera (mai «l'home» tot sol): «L'home de la camisa grisa obre la porta.», no «Un home obre la porta.»."
 )
 
+# (nombres del género, indefinido «un home», definido pelado «l'home»)
 GENERIC_PEOPLE = (
-    (re.compile(r"\b(?:home|noi|nen)\b", re.IGNORECASE),
-     re.compile(r"\b(?:un|el)\s+(?:home|noi|nen)\b(?!\s+(?:amb|de|d'|vestit|que)\b)", re.IGNORECASE)),
-    (re.compile(r"\b(?:dona|noia|nena)\b", re.IGNORECASE),
-     re.compile(r"\b(?:una|la)\s+(?:dona|noia|nena)\b(?!\s+(?:amb|de|d'|vestida|que)\b)", re.IGNORECASE)),
+    ("home|noi|nen", re.compile(r"\b(?:un)\s+(?:home|noi|nen)\b(?!\s+(?:amb|de|d'|vestit|que)\b)", re.I),
+     re.compile(r"\b(?:l['’]|el\s+)(home|noi|nen)\b(?!\s+(?:amb|de|d'|vestit|que)\b)", re.I), "un"),
+    ("dona|noia|nena", re.compile(r"\b(?:una)\s+(?:dona|noia|nena)\b(?!\s+(?:amb|de|d'|vestida|que)\b)", re.I),
+     re.compile(r"\b(?:la\s+)(dona|noia|nena)\b(?!\s+(?:amb|de|d'|vestida|que)\b)", re.I), "una"),
 )
 
 
@@ -68,22 +70,53 @@ def _capitalize_first(text: str) -> str:
     return text[:1].upper() + text[1:]
 
 
+def _at_sentence_start(text: str, pos: int) -> bool:
+    before = text[:pos].rstrip()
+    return not before or before[-1] in ".!?…"
+
+
 def _sub_generic(text: str, generic: re.Pattern, label: str) -> str:
     """Sustituye la frase genérica por la etiqueta (con mayúscula al empezar frase)."""
+    return generic.sub(lambda m: _capitalize_first(label) if _at_sentence_start(text, m.start()) else label, text)
+
+
+def _bare_to_indefinite(text: str, bare: re.Pattern, article: str) -> str:
+    """«l'home» pelado -> «un home» la primera vez y «un altre home» las siguientes."""
+    other = "altre" if article == "un" else "altra"
+    count = 0
+
     def repl(m: re.Match) -> str:
-        before = text[:m.start()].rstrip()
-        return _capitalize_first(label) if not before or before[-1] in ".!?…" else label
-    return generic.sub(repl, text)
+        nonlocal count
+        count += 1
+        noun = m.group(1).lower()
+        phrase = f"{article} {noun}" if count == 1 else f"{article} {other} {noun}"
+        return _capitalize_first(phrase) if _at_sentence_start(text, m.start()) else phrase
+    return bare.sub(repl, text)
 
 
 def apply_cast_labels(text: str, cast: list[str]) -> str:
-    """Cambia «un home»/«una dona»… por la etiqueta del reparto, solo si es inequívoca
-    (exactamente una etiqueta del mismo género en el reparto)."""
-    for noun, generic in GENERIC_PEOPLE:
-        labels = [c for c in cast if noun.search(c)]
+    """Pone la etiqueta del reparto donde ALIA escribe «un home»/«l'home» sin modificador.
+
+    Solo si es inequívoco: exactamente una etiqueta de ese género (y, para el definido pelado,
+    una sola aparición); si no, el definido pelado vuelve a indefinido («un home», «un altre home»).
+    Las etiquetas ya presentes en el texto no se tocan.
+    """
+    kept: list[str] = []
+
+    def protect(m: re.Match) -> str:
+        kept.append(m.group(0))
+        return f"\x00{len(kept) - 1}\x00"
+    for label in cast:
+        text = re.sub(re.escape(label), protect, text, flags=re.I)
+    for nouns, indefinite, bare, article in GENERIC_PEOPLE:
+        labels = [c for c in cast if re.search(rf"\b(?:{nouns})\b", c, re.I)]
         if len(labels) == 1:
-            text = _sub_generic(text, generic, labels[0])
-    return text
+            text = _sub_generic(text, indefinite, labels[0])
+        if len(labels) == 1 and len(bare.findall(text)) == 1:
+            text = _sub_generic(text, bare, labels[0])
+        else:
+            text = _bare_to_indefinite(text, bare, article)
+    return re.sub("\x00(\\d+)\x00", lambda m: kept[int(m.group(1))], text)
 
 
 def budget_words(gap: Gap, mode: str) -> int:
