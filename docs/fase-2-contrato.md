@@ -17,7 +17,7 @@ El cliente envía su posición; el servidor procesa por delante de ella y envía
 
 ## Identidades
 
-- `source`: `"youtube"` o `"local"`. `"local"` son los vídeos de `data/videos/` y sirve para pruebas sin red.
+- `source`: `"youtube"` o `"local"`. `"local"` son los vídeos de `data/videos/` y sirve para pruebas sin red; también resuelve los vídeos subidos desde el estudio (`<cache>/uploads/<id>.mp4`).
 - `id`: el `videoId` de YouTube (11 caracteres) o el nombre del vídeo local sin extensión.
 - `video_id` del servidor: `yt-<videoId>` para YouTube y `<id>` para local. Es el prefijo de `/media/<video_id>/`.
 - `segment.id`: estable para el mismo vídeo y la misma configuración, único dentro del vídeo. Formato `ad-<start con 2 decimales>`, por ejemplo `ad-91.00`. El cliente descarta un segmento cuyo `id` ya tiene.
@@ -124,3 +124,25 @@ Es el `Segment` de la fase 1 (`backend/app/schemas.py`) con un campo `id` añadi
 
 - Tarea A: `extension/mock/` contiene un servidor simulado que cumple este contrato con segmentos fijos y la opción de simular retraso, errores y cortes.
 - Tarea B: `scripts/stream_client.py` hace de reproductor (avanza a 1x, salta, se desconecta) y mide si cada segmento llega antes de su `start`.
+
+
+## Estudio (`/estudi`) y perfiles Breu / Extensa
+
+Los mensajes del WebSocket no cambian. El perfil (`brief` o `extended`) se guarda con el proyecto al subir el vídeo y el servidor lo aplica al procesar, a partir del `videoId`. El nombre del perfil entra en los parámetros de la caché de trozos solo cuando existe, así que las cachés anteriores siguen valiendo.
+
+- Breu: solo atenúa (sin pausas), importancia mínima 2, 3 descripciones por minuto de objetivo y 5 como tope.
+- Extensa: permite pausas y micropausas, importancia mínima 1, 6,5 por minuto de objetivo y 10 como tope.
+
+Endpoints REST (`/studio`):
+
+| Método y ruta | Uso |
+|---|---|
+| `GET /studio/config` | Límites de subida, extensiones y perfiles |
+| `POST /studio/upload` | Multipart: `file`, `context` (opcional), `profile`. 413 si pasa el tamaño o la duración, 415 si no es vídeo |
+| `GET /studio/projects` | Proyectos subidos |
+| `GET /studio/{id}` | Proyecto, zonas de habla, si hay manifiesto editado y si se puede restaurar |
+| `GET` / `PUT /studio/{id}/manifest` | Manifiesto editado (aparte de la caché del motor). El primer `PUT` con `initial: true` guarda también el original |
+| `POST /studio/{id}/manifest/restore` | Vuelve al original |
+| `POST /studio/{id}/synthesize` | Sintetiza un texto con Matxa y dice si cabe (`fits`, `overlap_seconds`, `suggest_pause`) |
+| `POST /studio/{id}/exports` | `kind`: `mp4`, `vtt`, `audio` (`audio_format`: `wav` o `mp3`) o `json`. Se cachea por hash del manifiesto |
+| `GET /studio/{id}/exports/{name}` | Descarga del fichero generado |
