@@ -3,7 +3,7 @@
     from backend.app.pipeline.tts import speak
     result = speak(sentence, gap.duration if mode == "duck" else None)
 
-Sintetiza a speed 1.0, recorta silencios y mide. Si no cabe, sube el speed
+Sintetiza a TTS_BASE_SPEED, recorta silencios y mide. Si no cabe, sube el speed
 (hasta TTS_MAX_SPEED); si aun así no cabe, acorta el texto con T12. Nunca se
 corta el audio: si no cabe, se devuelve el mejor intento con fits=False.
 """
@@ -21,6 +21,7 @@ from pydantic import BaseModel
 
 from backend.app.clients import aina
 from backend.app.config import (
+    TTS_BASE_SPEED,
     TTS_MAX_SPEED,
     TTS_SILENCE_DB,
     TTS_SILENCE_PAD_MS,
@@ -88,14 +89,16 @@ def _fits(duration: float, max_seconds: float | None) -> bool:
 
 
 def _speed_for(duration: float, max_seconds: float) -> float:
+    """Speed para encajar `duration` en `max_seconds`, entre TTS_BASE_SPEED y TTS_MAX_SPEED."""
     steps = math.ceil(duration / max_seconds / TTS_SPEED_STEP - EPSILON)
-    return round(min(steps * TTS_SPEED_STEP, TTS_MAX_SPEED), 2)
+    speed = min(steps * TTS_SPEED_STEP, TTS_MAX_SPEED)
+    return round(max(speed, TTS_BASE_SPEED), 2)
 
 
 def _attempt(text: str, max_seconds: float | None) -> AudioResult:
-    """Sintetiza a 1.0 y, si hace falta y es posible, una vez más acelerado."""
-    audio, duration = _synth(text, 1.0)
-    result = AudioResult(audio=audio, duration=duration, speed=1.0, text=text,
+    """Sintetiza a TTS_BASE_SPEED y, si hace falta y es posible, una vez más acelerado."""
+    audio, duration = _synth(text, TTS_BASE_SPEED)
+    result = AudioResult(audio=audio, duration=duration, speed=TTS_BASE_SPEED, text=text,
                          fits=_fits(duration, max_seconds))
     if result.fits or duration / max_seconds > TTS_MAX_SPEED + EPSILON:
         return result

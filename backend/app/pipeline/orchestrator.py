@@ -53,7 +53,7 @@ from .write import LITERAL_PREFIX, budget_words, rewrite_strict, translate_liter
 
 log = logging.getLogger("descriu.pipeline")
 
-PIPELINE_VERSION = 12  # 12: ficha de contexto (nombres de personajes de los metadatos) en historia, visión y redacción; 11: 11: camino simple de los momentos clave (frase catalana de la historia, apertura de la historia, sin etiquetas ni uniones); 10: pausas clave en cortes de frase, kind, apertura determinista, reparto de la historia, STORY_RUNS; 9: pasada de historia (momentos clave, ambientación); 8: Gemini mira el vídeo de cada ventana; 7: motor de dos listas (eventos + huecos); 6: nombres de personajes
+PIPELINE_VERSION = 13  # 13: voz base 1.15 y máximo 1.3 (TTS_BASE_SPEED); 12: ficha de contexto (nombres de personajes de los metadatos) en historia, visión y redacción; 11: 11: camino simple de los momentos clave (frase catalana de la historia, apertura de la historia, sin etiquetas ni uniones); 10: pausas clave en cortes de frase, kind, apertura determinista, reparto de la historia, STORY_RUNS; 9: pasada de historia (momentos clave, ambientación); 8: Gemini mira el vídeo de cada ventana; 7: motor de dos listas (eventos + huecos); 6: nombres de personajes
 ATTEMPTS = 3
 FIT_EPSILON = 1e-6  # s; tolerancia al comparar duración de audio y hueco
 BACKOFF = 0.5  # s; se duplica en cada reintento (0,5 / 1 / 2)

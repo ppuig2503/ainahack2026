@@ -152,8 +152,10 @@ WRITE_MAX_TOKENS: int = 120
 MIN_ON_SCREEN_LETTERS: int = 3
 WRITE_WORD_MARGIN: int = 2
 WRITE_MAX_SHORTEN_TRIES: int = 2
+# Speed base de Matxa con el que se sintetiza primero, y mínimo al acelerar (T13).
+TTS_BASE_SPEED: float = 1.15
 # Speed máximo de Matxa antes de acortar el texto (T13).
-TTS_MAX_SPEED: float = 1.2
+TTS_MAX_SPEED: float = 1.3
 # Paso de redondeo del speed (hacia arriba) y recorte de silencios del WAV.
 TTS_SPEED_STEP: float = 0.05
 TTS_SILENCE_DB: float = -40.0
