@@ -146,7 +146,9 @@ def _complete_partial_label(text: str, label: str, hide) -> str:
         out, pos = [], 0
         for m in prefix.finditer(text):
             used, foreign = _consume_tail(text[m.end():], words[k:])
-            if foreign:
+            if foreign or (used == 0 and words[k - 1].casefold() in TAIL_CONNECTORS):
+                # el trozo acaba en preposición («l'home alt amb») y sigue otro rasgo («camisa granat»):
+                # es otra descripción; completarla daría «amb armilla verda camisa granat»
                 continue
             out += [text[pos:m.start()], hide(label if m.group(0)[:1].islower() else _capitalize_first(label))]
             pos = m.end() + used

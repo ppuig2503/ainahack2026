@@ -324,3 +324,12 @@ def test_fix_names_full_original_name():
     sheet = ctx.VideoSheet(characters=[ctx.Character(name="Josep Lopes", name_ca="Lopes", confidence=0.95,
                                                      gender="m", short_ca="Lopes")])
     assert ctx.fix_names("En Josep Lopes entra a la cuina.", sheet) == "En Lopes entra a la cuina."
+
+
+def test_partial_label_ending_in_preposition_is_not_completed():
+    from backend.app.pipeline.write import apply_cast_labels
+
+    cast = ["l'home alt amb armilla verda", "l'home baix amb camisa grisa"]
+    assert apply_cast_labels("L'home alt amb camisa granat assenyala.", cast, True) == \
+        "Un home alt amb camisa granat assenyala."  # otra descripción: no se completa la etiqueta
+    assert apply_cast_labels("L'home alt assenyala.", cast, True) == "L'home alt amb armilla verda assenyala."
