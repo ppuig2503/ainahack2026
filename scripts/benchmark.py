@@ -18,7 +18,7 @@ from backend.app import cache
 from backend.app.config import settings
 from backend.app.pipeline.orchestrator import process
 
-VIDEOS = ("merli", "pa_negre", "plats_bruts")
+VIDEOS = ("merli", "plats_bruts")
 VIDEO_DIR = ROOT / "data" / "videos"
 DOC = ROOT / "docs" / "latencias.md"
 SECTION_TITLE = "## Pipeline completo (T16)"

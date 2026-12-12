@@ -18,7 +18,7 @@ from backend.app.pipeline.ingest import ingest
 from backend.app.pipeline.vision import describe, extract_frames
 from backend.app.pipeline.write import budget_words, count_words, write
 
-VIDEOS = ("merli.mp4", "pa_negre.mp4")
+VIDEOS = ("merli.mp4", "plats_bruts.mp4")
 DEFAULT_MAX_GAPS = 3
 
 

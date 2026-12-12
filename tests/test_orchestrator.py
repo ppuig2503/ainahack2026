@@ -188,6 +188,9 @@ def test_api_routes():
     r = client.get("/media/merli/video.mp4")
     assert r.status_code == 200 and r.headers["content-type"] == "video/mp4"
     assert client.get("/media/no_existeix/video.mp4").status_code == 404
+    dotted = "hem-de-parlar-la-familia-del-super3-ytmp4.savetube.vip"
+    assert client.get(f"/media/{dotted}/video.mp4").status_code == 200
+    assert client.get("/media/a..b/video.mp4").status_code == 404
     assert {v["id"] for v in client.get("/videos").json()} >= {"merli", "plats_bruts"}
 
 
