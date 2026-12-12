@@ -25,6 +25,7 @@ from typing import Any
 
 from ..config import (CAST_MAX, STORY_MATCH_SECONDS, STORY_RUNS, KEY_DEDUPE_SECONDS, KEY_MERGE_SECONDS, KEY_OPENING_SECONDS, STORY_BLOCK_SECONDS, STORY_KEY_IMPORTANCE,
                       STORY_KEY_MOMENTS_MAX, STORY_MAX_SECONDS, STORY_VIDEO_MAX_MB)
+from .card import ACTIVE
 from .dialogue import DialogueLine, dialogue_regions, regions_in_windows, transcribe_cached
 from .events import Event, format_dialogue
 from .lookback import format_time
@@ -172,6 +173,11 @@ def build_story_prompt(block: Block, dialogue: str = "", prev_summary: str = "",
         f" {format_time(block[0])} to {format_time(block[1])}.",
         "Question: what must a blind viewer SEE (not hear) to understand this story?",
     ]
+    hint = ACTIVE.get().hint.strip()
+    if hint:
+        lines.append(hint + "\nUse these names (in CATALAN, with their personal article) in \"text_ca\" and"
+                     " \"opening_ca\" ONLY for a character that clearly matches the listed appearance or is named in"
+                     " the dialogue; otherwise describe the person visually. Never name anyone not in the list.")
     if prev_summary.strip():
         lines.append("Summary of the part of the video before this clip: " + prev_summary.strip())
     if prev_cast:
@@ -337,7 +343,9 @@ def _path(out_dir: Path, block: Block) -> Path:
 def load_block(out_dir: Path, block: Block) -> StoryBlock | None:
     try:
         data = json.loads(_path(out_dir, block).read_text())
-        return StoryBlock.from_dict(data["block"]) if data.get("version") == STORY_VERSION else None
+        if data.get("version") != STORY_VERSION or data.get("card", "") != ACTIVE.get().digest:
+            return None
+        return StoryBlock.from_dict(data["block"])
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
@@ -346,7 +354,7 @@ def save_block(out_dir: Path, block: StoryBlock) -> None:
     path = _path(out_dir, (block.start, block.end))
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps({"version": STORY_VERSION, "block": block.to_dict()}, ensure_ascii=False, indent=2))
+    tmp.write_text(json.dumps({"version": STORY_VERSION, "card": ACTIVE.get().digest, "block": block.to_dict()}, ensure_ascii=False, indent=2))
     tmp.replace(path)
 
 

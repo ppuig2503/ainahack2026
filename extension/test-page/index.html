@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="ca">
+<meta charset="utf-8">
+<title>Prova de Descriu</title>
+<main>
+  <h1>Prova de Descriu</h1>
+  <div id="movie_player"><video src="/clip.mp4" controls preload="auto" aria-label="Vídeo de prova"></video></div>
+  <button type="button" aria-pressed="false">Simula un anunci</button>
+</main>
+<script>
+  // ?local=<id>: reproduce data/videos/<id>.mp4 servido por el backend real (bloque C).
+  const local = new URLSearchParams(location.search).get("local");
+  if (local && /^[\w.-]{1,64}$/.test(local) && !local.includes("..")) {
+    document.querySelector("video").src = "http://localhost:8000/demo-videos/" + encodeURIComponent(local) + ".mp4";
+    document.querySelector("h1").textContent = "Prova de Descriu: " + local;
+  }
+  document.querySelector("button").onclick = function () {
+    this.setAttribute("aria-pressed", document.querySelector("#movie_player").classList.toggle("ad-showing"));
+  };
+</script>
+</html>

@@ -171,6 +171,33 @@ La Fase 2 se divide en dos tareas paralelas y una de integración:
 A y B se unen por el [contrato del streaming](docs/fase-2-contrato.md). El detalle de las
 tareas y sus criterios de aceptación está en `docs/Descriu - fase 2 redefinida.pdf`.
 
+### Fase 2: arrancar la demo (backend + extensión)
+
+1. **Backend** en el puerto 8000, con las claves en `.env` (la extensión solo tiene permiso para `localhost:8000`):
+
+   ```bash
+   YT_ALLOWLIST='*' .venv/bin/uvicorn backend.app.main:app --port 8000
+   ```
+
+   `YT_ALLOWLIST='*'` admite cualquier vídeo de YouTube de hasta 10 minutos (`YT_MAX_SECONDS=600`), solo para la demo
+   local; sin él, pon los ids permitidos separados por comas. `STREAM_OFFLINE=1` usa pasos simulados sin red ni claves.
+2. **Extensión**: en Chrome 116 o posterior, `chrome://extensions` → **Modo de desarrollador** → **Cargar descomprimida** → carpeta `extension/`.
+3. **Calienta la caché** del vídeo de la demo (Gemini tarda de 5 a 200 s por hueco):
+   `.venv/bin/python scripts/stream_client.py --source youtube --id <videoId> --speed 0.01 --quiet --max-seconds 900`.
+4. Abre `https://www.youtube.com/watch?v=<videoId>` y reproduce. Sin YouTube, la página de prueba sirve un vídeo de
+   `data/videos/`: `python extension/mock/mock_server.py --page` y abre `http://localhost:8766/watch?local=merli`.
+
+Atajos: **Alt+Mayús+D** activa o desactiva, **Alt+Mayús+P** alterna atenuación y modo extendido (pausa el vídeo),
+**Alt+Mayús+R** repite la última descripción y **Alt+Mayús+S** anuncia el estado. Opciones en el popup de la extensión
+([`docs/plugin.md`](docs/plugin.md)). Guion de 3 minutos, medidas reales y limitaciones en
+[`docs/demo-fase-2.md`](docs/demo-fase-2.md); diseño del servidor en [`docs/streaming.md`](docs/streaming.md).
+
+Pruebas de la extensión (con los puertos 8000 y 8766 libres, es decir, con el backend parado): `cd extension && npm test`.
+Incluye `tests/integration.spec.js`, que arranca el backend real en modo offline con un vídeo local.
+
+Limitaciones: sin caché la primera descripción puede tardar minutos; los vídeos con mucho diálogo tienen pocos huecos de
+≥ 2 s; Whisper está desactivado en streaming (`STREAM_TRANSCRIBE=1`); durante los anuncios de YouTube no se locuta.
+
 ## Documentación
 
 En [`docs/`](docs/):
@@ -179,6 +206,7 @@ En [`docs/`](docs/):
 - `Descriu - propuesta por fases AINA Hack 2026.pdf`: plan por fases (MVP y proyecto final).
 - `Descriu - fase 2 redefinida.pdf`: tareas A, B y C de la fase 2, que prevalecen sobre la propuesta histórica para esta fase.
 - `fase-2-contrato.md`: contrato del WebSocket entre el plugin y el backend.
+- `plugin.md`, `streaming.md` y `demo-fase-2.md`: extensión, servidor de streaming y demo de la fase 2.
 - `Descriu - tareas Fase 1 (MVP).pdf`: desglose de tareas del MVP.
 - `latencias.md`: medición de voz, prueba de Whisper y latencias del pipeline (T6, T16).
 - `calibracion.md`: calibración del umbral de hueco (T17).

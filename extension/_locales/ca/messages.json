@@ -1,0 +1,101 @@
+{
+  "name": {
+    "message": "Descriu"
+  },
+  "summary": {
+    "message": "Audiodescripció en català per a vídeos de YouTube."
+  },
+  "toggle": {
+    "message": "Activa o desactiva l’audiodescripció"
+  },
+  "mode": {
+    "message": "Canvia el mode de reproducció"
+  },
+  "repeat": {
+    "message": "Repeteix l’última descripció"
+  },
+  "status": {
+    "message": "Anuncia l’estat"
+  },
+  "enabled": {
+    "message": "Activa l’audiodescripció"
+  },
+  "modeLabel": {
+    "message": "Mode de reproducció"
+  },
+  "duck": {
+    "message": "Atenuació"
+  },
+  "pause": {
+    "message": "Pausa (mode estès)"
+  },
+  "output": {
+    "message": "Sortida de la descripció"
+  },
+  "voice": {
+    "message": "Veu"
+  },
+  "reader": {
+    "message": "Lector de pantalla"
+  },
+  "both": {
+    "message": "Veu i lector de pantalla"
+  },
+  "volume": {
+    "message": "Volum de la descripció"
+  },
+  "duckLevel": {
+    "message": "Volum del vídeo durant l’atenuació"
+  },
+  "backend": {
+    "message": "URL del servidor"
+  },
+  "backendHint": {
+    "message": "Adreça HTTP o HTTPS del servidor de Descriu."
+  },
+  "badBackend": {
+    "message": "Introdueix una URL HTTP o HTTPS sense camí ni credencials."
+  },
+  "showText": {
+    "message": "Mostra la descripció en pantalla"
+  },
+  "on": {
+    "message": "Audiodescripció activada"
+  },
+  "off": {
+    "message": "Audiodescripció desactivada"
+  },
+  "preparing": {
+    "message": "Preparant les descripcions"
+  },
+  "ready": {
+    "message": "Descripcions a punt"
+  },
+  "retry": {
+    "message": "Reconnectant amb el servidor"
+  },
+  "repeating": {
+    "message": "Repetint l’última descripció"
+  },
+  "noLast": {
+    "message": "Encara no hi ha cap descripció per repetir"
+  },
+  "audioError": {
+    "message": "No s’ha pogut reproduir la descripció"
+  },
+  "stateMessage": {
+    "message": "$1. $2. $3 segons preparats per endavant."
+  },
+  "visibleText": {
+    "message": "Text de l’audiodescripció"
+  },
+  "wait": {
+    "message": "Atura el vídeo fins que les descripcions estiguin a punt"
+  },
+  "waiting": {
+    "message": "Esperant les descripcions. El vídeo continuarà sol."
+  },
+  "resuming": {
+    "message": "Descripcions a punt. Continua el vídeo."
+  }
+}

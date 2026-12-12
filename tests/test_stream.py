@@ -227,3 +227,24 @@ def test_seek_envia_status(env):
                 break
         assert m["state"] in ("processing", "buffering", "ready", "complete")
         finish(w)
+
+
+def test_descarga_lenta_envia_status_fetching_periodico(env, monkeypatch):
+    """Mientras se descarga (puede tardar minutos) llega `status` fetching cada pocos segundos."""
+    import time
+
+    monkeypatch.setattr(stream, "PROCESSING_STATUS_EVERY", 0.2)
+    monkeypatch.setattr(sources, "_yt_metadata", lambda i: {"duration": 60, "title": "x"})
+
+    def slow_download(vid, dest):
+        time.sleep(1.0)
+        raise RuntimeError("connect timeout")
+
+    monkeypatch.setattr(sources, "_yt_download", slow_download)
+    with TestClient(app) as client:
+        w = session(client, hello(YID, "youtube"))
+        msgs = w.until("error", timeout=10)
+        fetching = [m for m in msgs if m["type"] == "status" and m["state"] == "fetching"]
+        assert len(fetching) >= 3
+        assert msgs[-1]["code"] == "video_unavailable" and msgs[-1]["retryable"] is True
+        finish(w)

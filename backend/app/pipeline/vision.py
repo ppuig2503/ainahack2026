@@ -13,6 +13,7 @@ from pydantic import BaseModel
 
 from ..clients.gemini import describe_images
 from ..config import EVENTS_IGNORED_TEXTS, MIN_ON_SCREEN_LETTERS, OPENING_FRAME_WINDOW_SECONDS, settings
+from .card import ACTIVE
 from .gaps import Gap
 from .lookback import build_grid, format_time, pick_times
 
@@ -115,8 +116,21 @@ AD_PRINCIPLES = (
 )
 
 
-def base_rules() -> list[str]:
+NAME_RULE = ("Name a listed character ONLY when they clearly match the listed appearance; otherwise describe"
+             ' them visually such as "a woman" or "a man with a hat". Never name anyone not in the list.')
+
+
+def base_rules(sheet_hint: str = "") -> list[str]:
     """Reglas comunes de los prompts de visión (también las usa el de eventos)."""
+    rules = _plain_rules()
+    hint = (sheet_hint or ACTIVE.get().hint).strip()
+    if hint:  # con ficha: se puede nombrar a los personajes listados
+        rules[4] = NAME_RULE
+        rules.append(hint)
+    return rules
+
+
+def _plain_rules() -> list[str]:
     return [
         "You are an audio-description assistant for blind and low-vision viewers.",
         AD_PRINCIPLES,
@@ -133,10 +147,10 @@ def base_rules() -> list[str]:
     ]
 
 
-def build_prompt(has_prev_shot: bool, context: str = "", opening: bool = False,
+def build_prompt(has_prev_shot: bool, context: str = "", sheet_hint: str = "", opening: bool = False,
                  look_window: tuple[float, float] | None = None) -> str:
     """Prompt en inglés para Gemini."""
-    lines = base_rules()
+    lines = base_rules(sheet_hint)
     if opening:
         lines.append(
             "These images are the very beginning of the video. Give an establishing"
@@ -190,10 +204,10 @@ def is_ignored_text(text: str) -> bool:
     return "".join(c for c in text.lower() if c.isalnum()) in EVENTS_IGNORED_TEXTS
 
 
-def describe(gap: Gap, frames: list[Path], context: str = "") -> VisionResult:
+def describe(gap: Gap, frames: list[Path], context: str = "", sheet_hint: str = "") -> VisionResult:
     """Describe el hueco con Gemini (modelo de `settings.gemini_model`)."""
     window = None if gap.look_from is None else (gap.look_from, gap.end)
-    prompt = build_prompt(gap.prev_shot is not None, context, gap.opening, window)
+    prompt = build_prompt(gap.prev_shot is not None, context, sheet_hint, gap.opening, window)
     raw = describe_images(frames, prompt, response_schema=RESPONSE_SCHEMA)
     try:
         result = VisionResult.model_validate_json(raw)

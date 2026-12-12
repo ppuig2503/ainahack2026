@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import hashlib
 import json
 import logging
 import time
@@ -33,12 +34,15 @@ from ..config import (DIALOGUE_CONTEXT, MIN_GAP_SECONDS, NAME_BIND_MIN_CONFIDENC
                       NAMES_ENABLED, OPENING_MAX_WORDS, PAUSE_KEY_INTERVAL_SECONDS, PAUSE_MAX_WORDS,
                       PAUSE_MIN_INTERVAL_SECONDS, STORY_ENABLED, settings)
 from ..schemas import Manifest, Segment
+from . import context as ctx
+from .card import ACTIVE, Card
+from .card import apply_fix as ctx_apply_fix
 from . import stubs
 from .decide import HIGH_IMPORTANCE, MAX_IMPORTANCE, Decision, PrevDescription
 from .dialogue import (DialogueLine, dialogue_regions, lines_in_window, lines_overlapping, regions_for,
                        regions_in_windows, transcribe_cached, transcribe_region)
 from .gaps import Gap, detect_speech, find_gaps
-from .ingest import ingest
+from .ingest import ingest, probe_duration
 from .lookback import add_lookback
 from .memory import (VideoMemory, merge_cast, places_differ, record_evidence, remember_lines,
                      remember_seen, same_text)
@@ -49,7 +53,7 @@ from .write import LITERAL_PREFIX, budget_words, rewrite_strict, translate_liter
 
 log = logging.getLogger("descriu.pipeline")
 
-PIPELINE_VERSION = 11  # 11: camino simple de los momentos clave (frase catalana de la historia, apertura de la historia, sin etiquetas ni uniones); 10: pausas clave en cortes de frase, kind, apertura determinista, reparto de la historia, STORY_RUNS; 9: pasada de historia (momentos clave, ambientación); 8: Gemini mira el vídeo de cada ventana; 7: motor de dos listas (eventos + huecos); 6: nombres de personajes
+PIPELINE_VERSION = 12  # 12: ficha de contexto (nombres de personajes de los metadatos) en historia, visión y redacción; 11: 11: camino simple de los momentos clave (frase catalana de la historia, apertura de la historia, sin etiquetas ni uniones); 10: pausas clave en cortes de frase, kind, apertura determinista, reparto de la historia, STORY_RUNS; 9: pasada de historia (momentos clave, ambientación); 8: Gemini mira el vídeo de cada ventana; 7: motor de dos listas (eventos + huecos); 6: nombres de personajes
 ATTEMPTS = 3
 FIT_EPSILON = 1e-6  # s; tolerancia al comparar duración de audio y hueco
 BACKOFF = 0.5  # s; se duplica en cada reintento (0,5 / 1 / 2)
@@ -86,13 +90,13 @@ class Steps:
     translate: Callable[[str, int], str] | None = None
 
 
-def _real_vision(video: Path, gap: Gap, context: str, frames_dir: Path) -> VisionResult:
+def _real_vision(video: Path, gap: Gap, context: str, frames_dir: Path, sheet_hint: str = "") -> VisionResult:
     from .vision import describe, extract_frames
 
-    return describe(gap, extract_frames(video, gap, frames_dir), context)
+    return describe(gap, extract_frames(video, gap, frames_dir), context, sheet_hint)
 
 
-def _stub_vision(video: Path, gap: Gap, context: str, frames_dir: Path) -> VisionResult:
+def _stub_vision(video: Path, gap: Gap, context: str, frames_dir: Path, sheet_hint: str = "") -> VisionResult:
     return stubs.vision_stub(gap)
 
 
@@ -185,20 +189,31 @@ async def process(video_path: str | Path, *, min_gap: float = MIN_GAP_SECONDS, o
         raise FileNotFoundError(video_path)
     steps = steps or default_steps(offline)
     video_id = video_path.stem
+    sheet = await asyncio.to_thread(_sheet_for, video_id, video_path, steps, cache_dir)
     params = {"min_gap": min_gap, "stubbed": steps.stubbed, "pipeline_version": PIPELINE_VERSION,
-              "engine": engine_mode(steps)}
+              "engine": engine_mode(steps), "sheet": ctx.sheet_digest(sheet)}
     if not force and (hit := cache.load(video_id, video_path, params, cache_dir)):
         return hit
     async with _lock(video_id):
         if not force and (hit := cache.load(video_id, video_path, params, cache_dir)):
             return hit  # otra petición lo acaba de generar
-        manifest, timings = await _run(video_path, min_gap, steps, cache_dir)
+        manifest, timings = await _run(video_path, min_gap, steps, cache_dir, sheet)
         cache.save(manifest, video_path, params, timings, cache_dir)
         return manifest
 
 
-async def _run(video_path: Path, min_gap: float, steps: Steps,
-               cache_dir: Path | None) -> tuple[Manifest, dict[str, Any]]:
+def _sheet_for(video_id: str, video_path: Path, steps: Steps, cache_dir: Path | None) -> ctx.VideoSheet | None:
+    """Ficha de contexto del vídeo (None si no hay o algo falla; nunca lanza)."""
+    try:
+        return ctx.load_or_build_sheet(video_id, video_path, probe_duration(video_path),
+                                       use_gemini="vision" not in steps.stubbed, cache_dir=cache_dir)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("%s: sin ficha de contexto: %s", video_id, exc)
+        return None
+
+
+async def _run(video_path: Path, min_gap: float, steps: Steps, cache_dir: Path | None,
+               sheet: ctx.VideoSheet | None = None) -> tuple[Manifest, dict[str, Any]]:
     t_start = time.perf_counter()
     totals: dict[str, float] = {}
     ing = await _call("ingest", ingest, video_path, cache_dir, timing=totals)
@@ -222,7 +237,7 @@ async def _run(video_path: Path, min_gap: float, steps: Steps,
 
     speech = await _speech(ing, steps, totals)
     results, per_gap = await process_gaps(ing, gaps, steps, context, cache_dir=cache_dir, speech=speech,
-                                         span=(0.0, ing.duration))
+                                         span=(0.0, ing.duration), sheet=sheet)
     segments = _build_segments(results, ing.video_id, ing.duration, out_dir)
     manifest = Manifest(video_id=ing.video_id, duration=ing.duration, segments=segments)
 
@@ -284,12 +299,35 @@ def engine_mode(steps: Steps) -> str:
 
 
 async def process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = "", *,
-                       prev: PrevDescription | None = None, sem: asyncio.Semaphore | None = None,
-                       cache_dir: Path | None = None, last_pause_end: float | None = None,
-                       memory: VideoMemory | None = None,
-                       speech: list[tuple[float, float]] | None = None,
-                       span: tuple[float, float] | None = None, carry: bool = False, story: Any = None,
+                       sheet: ctx.VideoSheet | None = None, sheet_hint: str = "", names: tuple[str, ...] = (),
+                       fix: Callable[[str], str] | None = None, **kwargs: Any,
                        ) -> tuple[list[tuple[Gap, str, Any, Decision]], list[dict[str, Any]]]:
+    """`_process_gaps` con la ficha de contexto activa.
+
+    `sheet_hint` va a los prompts de Gemini (visión por hueco, eventos, historia), `names` a ALIA y `fix`
+    corrige artículos/nombres cortos del texto catalán ya redactado (también el de la historia, que no
+    pasa por ALIA). Con `sheet`, lo que falte se deriva de ella. Solo se pasan a los pasos si no están vacíos.
+    """
+    if sheet is not None:
+        sheet_hint = sheet_hint or ctx.vision_hint(sheet)
+        names = names or tuple(ctx.writer_names(sheet))
+        fix = fix or ((lambda t: ctx.fix_names(t, sheet, ())) if ctx.reliable(sheet) else None)
+    digest = hashlib.sha256(f"{sheet_hint}|{names}".encode()).hexdigest()[:12] if sheet_hint or names else ""
+    card = Card(sheet_hint, tuple(names), fix, digest)
+    token = ACTIVE.set(card)
+    try:
+        return await _process_gaps(ing, gaps, steps, context, **kwargs)
+    finally:
+        ACTIVE.reset(token)
+
+
+async def _process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = "", *,
+                        prev: PrevDescription | None = None, sem: asyncio.Semaphore | None = None,
+                        cache_dir: Path | None = None, last_pause_end: float | None = None,
+                        memory: VideoMemory | None = None,
+                        speech: list[tuple[float, float]] | None = None,
+                        span: tuple[float, float] | None = None, carry: bool = False, story: Any = None,
+                        ) -> tuple[list[tuple[Gap, str, Any, Decision]], list[dict[str, Any]]]:
     """Visión -> decisión (serie, encadenando `prev`) -> redacción + voz (paralelo) -> modo por encaje.
 
     Devuelve los resultados de los huecos que produjeron audio (la forma que espera
@@ -359,7 +397,9 @@ async def _gap_drafts(ing: Any, gaps: list[Gap], steps: Steps, context: str, pre
     async def see(i: int, gap: Gap) -> VisionResult:
         async with sem:
             try:
-                vis = await _call("vision", steps.vision, ing.video_path, gap, texts[i],
+                hint = ACTIVE.get().hint
+                vision_fn = functools.partial(steps.vision, sheet_hint=hint) if hint else steps.vision
+                vis = await _call("vision", vision_fn, ing.video_path, gap, texts[i],
                                   out_dir / "frames", timing=per_gap[i])
                 return with_setting(vis, story) if gap.opening else vis
             except Exception as exc:  # noqa: BLE001
@@ -533,10 +573,21 @@ async def _grounded(steps: Steps, vis: VisionResult, text: str, dec: Decision,
         return True
 
 
+ctx_fix = ctx_apply_fix
+
+
 async def _checked_write(steps: Steps, vis: VisionResult, dec: Decision, budget: int,
                          timing: dict[str, float], where: str) -> str:
+    """Redacta, verifica y corrige nombres con la ficha (ver `_verified_write`)."""
+    return ctx_fix(await _verified_write(steps, vis, dec, budget, timing, where))
+
+
+async def _verified_write(steps: Steps, vis: VisionResult, dec: Decision, budget: int,
+                          timing: dict[str, float], where: str) -> str:
     """Redacta y verifica; si no es fiel reescribe una vez y, si sigue fallando, devuelve ''."""
-    text = await _call("write", steps.write, vis, dec, budget, timing=timing)
+    names = ACTIVE.get().names
+    write_fn = functools.partial(steps.write, names=names) if names else steps.write
+    text = await _call("write", write_fn, vis, dec, budget, timing=timing)
     if (steps.factcheck is None or dec.opening or not text.strip()
             or text.startswith(LITERAL_PREFIX)):
         return text

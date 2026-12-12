@@ -21,6 +21,7 @@ from .decide import MAX_IMPORTANCE, Decision, PrevDescription
 from .dialogue import DialogueLine, lines_in_window
 from .events import Event, format_dialogue
 from .gaps import Gap
+from .card import apply_fix
 from .key_simple import key_text
 from .lookback import shot_mids
 from .memory import VideoMemory, same_text
@@ -229,7 +230,7 @@ async def _speak_key(steps: Steps, gap: Gap, vis: VisionResult, dec: Decision, t
     """Camino simple: la frase del momento clave sale de `key_text` y se locuta (hueco: duck; pausa: sin límite)."""
     budget = PAUSE_MAX_WORDS if pause else budget_words(gap, "duck")
     try:
-        text = await key_text(steps, event, budget, timing, _call)
+        text = apply_fix(await key_text(steps, event, budget, timing, _call))
         if not text.strip():
             return None
         audio = await _call("speak", steps.speak, text, None if pause else gap.duration, timing=timing)

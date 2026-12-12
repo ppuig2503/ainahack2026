@@ -1,0 +1,10 @@
+{
+  "work": "Bola de Drac",
+  "summary": "Un jove lluitador busca les set boles de drac.",
+  "setting": "Món fantàstic d'arts marcials",
+  "tone": "aventures i comèdia",
+  "characters": [
+    {"name": "Goku", "name_ca": "Son Goku", "appearance": "boy with spiky black hair, orange martial-arts gi, tail", "confidence": 0.9, "gender": "m", "short_ca": "Goku"},
+    {"name": "Bulma", "name_ca": "Bulma", "appearance": "teenage girl with turquoise hair", "confidence": 0.9, "gender": "f", "short_ca": ""}
+  ]
+}
