@@ -54,11 +54,11 @@ from .write import LITERAL_PREFIX, budget_words, rewrite_strict, translate_liter
 
 log = logging.getLogger("descriu.pipeline")
 
-PIPELINE_VERSION = 15  # sin ENGINE_V4; con v4, PIPELINE_VERSION_V4 (usa `pipeline_version()`). 15: personajes (entradas, nombres de la historia, etiquetas fijas); 14: voz base 1.4, máx. 1.5; filtro de confianza; 13: voz base 1.15 y máximo 1.3 (TTS_BASE_SPEED); 12: ficha de contexto (nombres de personajes de los metadatos) en historia, visión y redacción; 11: 11: camino simple de los momentos clave (frase catalana de la historia, apertura de la historia, sin etiquetas ni uniones); 10: pausas clave en cortes de frase, kind, apertura determinista, reparto de la historia, STORY_RUNS; 9: pasada de historia (momentos clave, ambientación); 8: Gemini mira el vídeo de cada ventana; 7: motor de dos listas (eventos + huecos); 6: nombres de personajes
+PIPELINE_VERSION = 16  # sin ENGINE_V4; con v4, PIPELINE_VERSION_V4 (usa `pipeline_version()`). 16: nombres estables entre bloques; 15: personajes (entradas, nombres de la historia, etiquetas fijas); 14: voz base 1.4, máx. 1.5; filtro de confianza; 13: voz base 1.15 y máximo 1.3 (TTS_BASE_SPEED); 12: ficha de contexto (nombres de personajes de los metadatos) en historia, visión y redacción; 11: 11: camino simple de los momentos clave (frase catalana de la historia, apertura de la historia, sin etiquetas ni uniones); 10: pausas clave en cortes de frase, kind, apertura determinista, reparto de la historia, STORY_RUNS; 9: pasada de historia (momentos clave, ambientación); 8: Gemini mira el vídeo de cada ventana; 7: motor de dos listas (eventos + huecos); 6: nombres de personajes
 # 13 (ENGINE_V4): márgenes de entrada/cola en los huecos, huecos de 1,2 s, 3 palabras/s y etiquetas en huecos
 # cortos, tipo de evento (acción/reacción primero), lugar solo al cambiar de escena, densidad objetivo y
 # cobertura mínima, huecos largos encadenados y Gemini con razonamiento bajo y refuerzo.
-PIPELINE_VERSION_V4 = 17  # 17: personajes (entradas, nombres de la historia, etiquetas fijas); 16: main con voz 1.4 y filtro de confianza; 15: apertura sin cortes ni rótulo de cadena; 14: micropausa y filtro de «X parla»; 13: motor v4
+PIPELINE_VERSION_V4 = 18  # 18: nombres estables entre bloques; 17: personajes (entradas, nombres de la historia, etiquetas fijas); 16: main con voz 1.4 y filtro de confianza; 15: apertura sin cortes ni rótulo de cadena; 14: micropausa y filtro de «X parla»; 13: motor v4
 ATTEMPTS = 3
 FIT_EPSILON = 1e-6  # s; tolerancia al comparar duración de audio y hueco
 BACKOFF = 0.5  # s; se duplica en cada reintento (0,5 / 1 / 2)

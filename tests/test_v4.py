@@ -51,12 +51,12 @@ def test_gaps_v3_unchanged():
 
 def test_min_gap_and_version(v4):
     from backend.app.pipeline.orchestrator import pipeline_version
-    assert config.min_gap() == 1.2 and pipeline_version() == 17
+    assert config.min_gap() == 1.2 and pipeline_version() == 18
 
 
 def test_min_gap_and_version_v3():
     from backend.app.pipeline.orchestrator import pipeline_version
-    assert config.min_gap() == 2.0 and pipeline_version() == 15
+    assert config.min_gap() == 2.0 and pipeline_version() == 16
 
 
 # --- 2. presupuesto a 3 palabras/s y etiqueta en huecos cortos -----------------------------
