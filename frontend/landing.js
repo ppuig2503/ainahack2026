@@ -1,6 +1,6 @@
 /*
  * Descriu: landing. L'únic element gràfic: una ona sintètica d'un vídeo, determinista (sense atzar real),
- * amb les descripcions col·locades als silencis. És decorativa i va descrita amb aria-label.
+ * amb les descripcions col·locades als silencis. És decorativa (aria-hidden): el seu sentit va en el peu de figura, amb els instants dits amb paraules.
  */
 (() => {
   "use strict";
@@ -36,6 +36,12 @@
   const tcs = document.getElementById("wave-tcs");
   if (tcs) {
     tcs.innerHTML = AD.map(([a, , tc]) => `<span class="tc" style="left:${((a * BAR_W) / W * 100).toFixed(2)}%">[${tc}]</span>`).join("");
+  }
+  const desc = document.getElementById("wave-desc");
+  const A = window.DescriuA11y;
+  if (desc && A) {
+    const secs = AD.map(([, , tc]) => { const [m, s] = tc.split(":").map(Number); return A.spoken(m * 60 + s); });
+    desc.textContent = `Les descripcions (en vermell) entren als silencis: aquí n'hi ha ${AD.length}, a ${secs.slice(0, -1).join(", ")} i ${secs[secs.length - 1]}.`;
   }
   svg.innerHTML = `<line x1="0" x2="${W}" y1="${MID}" y2="${MID}" stroke="currentColor" stroke-opacity=".25"/>${parts.join("")}${ads.join("")}`;
 })();

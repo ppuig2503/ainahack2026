@@ -84,6 +84,7 @@ a:hover { text-decoration-thickness: 2px; }
   font-family: var(--mono); font-size: var(--step--1); text-decoration: none;
 }
 .skip-link:focus { top: 0.75rem; }
+main:focus { outline: none; }
 
 .visually-hidden {
   position: absolute !important; width: 1px; height: 1px; margin: -1px; overflow: hidden;
@@ -138,13 +139,20 @@ kbd {
 .btn-primary { background: var(--ink); color: var(--paper); }
 .btn-primary:hover { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .btn-small { min-height: 2.4rem; padding: 0.3rem 0.85rem; font-size: 0.9375rem; }
-.btn:disabled, .btn[aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; }
-.btn:disabled:hover { background: transparent; color: var(--ink); }
-.btn-primary:disabled:hover { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+/* Desactivat sense perdre contrast: text ink-2 (≥4,5:1) amb vora discontínua i fons de paper, no opacitat. */
+.btn:disabled, .btn[aria-disabled="true"],
+.btn-primary:disabled, .btn-primary[aria-disabled="true"] {
+  background: var(--paper-2); color: var(--ink-2); border: 2px dashed var(--ink-2); cursor: not-allowed; transition: none;
+}
+.btn:disabled:hover, .btn[aria-disabled="true"]:hover,
+.btn-primary:disabled:hover, .btn-primary[aria-disabled="true"]:hover {
+  background: var(--paper-2); color: var(--ink-2); border-color: var(--ink-2);
+}
 .btn[aria-busy="true"] { cursor: progress; }
 
-.link-arrow { font-weight: 600; white-space: nowrap; }
-.link-arrow::after { content: " →"; }
+.link-arrow { font-weight: 600; }
+/* La fletxa és decorativa: el segon valor és el text alternatiu (buit) per als lectors de pantalla. */
+.link-arrow::after { content: " →"; content: " →" / ""; }
 
 /* --- Formularis ---------------------------------------------------------- */
 label, legend { font-weight: 600; }
@@ -155,18 +163,27 @@ input[type="text"], input[type="search"], textarea, select {
   background: var(--paper); color: var(--ink);
 }
 textarea { resize: vertical; min-height: 6.5rem; line-height: 1.5; }
-input[type="range"] { accent-color: var(--ink); }
+input[type="range"] { accent-color: var(--ink); min-height: 1.5rem; }
+input[type="radio"], input[type="checkbox"] { width: 1.5rem; height: 1.5rem; accent-color: var(--ink); }
+.foot a { display: inline-block; padding-block: 0.3rem; }
 progress { width: 100%; height: 0.75rem; accent-color: var(--accent); }
 .mono-input { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 
 /* Opció mutuament exclusiva (ràdio) amb text gran, sense targetes. */
 .choice { display: grid; grid-template-columns: auto 1fr; column-gap: 0.75rem; align-items: start; cursor: pointer; }
-.choice input { width: 1.25rem; height: 1.25rem; margin: 0.3rem 0 0; accent-color: var(--ink); }
-.choice strong { font-family: var(--serif); font-size: var(--step-1); font-weight: 600; }
-.choice span { grid-column: 2; color: var(--ink-2); font-weight: 400; }
+.choice { position: relative; }
+.choice input { width: 1.5rem; height: 1.5rem; margin: 0.15rem 0 0; accent-color: var(--ink); cursor: pointer; }
+.choice label { font-family: var(--serif); font-size: var(--step-1); font-weight: 600; line-height: 1.3; cursor: pointer; }
+/* Tota la targeta és clicable: l'etiqueta s'estén per sobre. */
+.choice label::after { content: ""; position: absolute; inset: 0; }
+.choice input { position: relative; z-index: 1; }
+.choice .choice-desc { grid-column: 2; color: var(--ink-2); font-weight: 400; }
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, *::before, *::after { transition: none !important; animation: none !important; }
+}
+@media (forced-colors: active) {
+  .btn:disabled, .btn[aria-disabled="true"] { color: GrayText; border-color: GrayText; }
 }
 @media print { .skip-link { display: none; } }

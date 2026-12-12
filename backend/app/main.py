@@ -133,6 +133,12 @@ def studio_page() -> FileResponse:
     """Página del estudio (HTML estático sin build)."""
     return FileResponse(settings.frontend_dir / "estudi.html", media_type="text/html")
 
+@app.get("/accessibilitat", include_in_schema=False)
+def accessibility_page() -> FileResponse:
+    """Página de accesibilidad: atajos de teclado y consejos para lectores de pantalla."""
+    return FileResponse(settings.frontend_dir / "accessibilitat.html", media_type="text/html")
+
+
 # Audios y vídeos generados (T14 decide la estructura dentro de la caché).
 settings.cache_dir.mkdir(parents=True, exist_ok=True)
 app.mount("/media", StaticFiles(directory=settings.cache_dir), name="media")
