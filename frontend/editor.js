@@ -259,10 +259,9 @@
       if (cur) moveSegment(id, t, `Moure ${E.fmtPrecise(cur.start)}`);
       updateItem(id);
     });
-    // Text visible curt; el nom accessible diu «segons» sencer (i conté el text visible).
+    // Text visible = nom accessible («Endarrereix 0,1 segons»).
     const nudgeBtn = (act, word, delta) => {
-      const b = el("button", { type: "button", class: "btn btn-small", "data-act": act, "aria-label": `${word} 0,1 segons` },
-                   `${word} 0,1 s`);
+      const b = el("button", { type: "button", class: "btn btn-small", "data-act": act }, `${word} 0,1 segons`);
       b.addEventListener("click", () => nudge(id, delta));
       return b;
     };
