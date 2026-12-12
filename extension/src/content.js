@@ -27,6 +27,12 @@
   const WAIT_AHEAD = 10;
   let waiting = false, resuming = false, override = false, complete = false, live_ = false, duration = 0;
   let announcementTimer;
+  let streamStatus = "";
+
+  function reportStatus(text) {
+    streamStatus = text;
+    void chrome.runtime.sendMessage({ type: "streamStatus", text }).catch(() => {});
+  }
 
   function announce(text, automatic = false) {
     if (automatic && Date.now() - (announced.get(text) || 0) < 10000) return;
@@ -102,20 +108,24 @@
         case "status":
           ranges = m.ready_ranges;
           if (m.state === "complete") complete = true;
+          reportStatus(m.message);
           announce(m.message, true);
           buffer();
           break;
         case "complete":
           complete = true;
+          reportStatus(label("ready"));
           announce(label("ready"), true);
           buffer();
           break;
         case "reconnecting":
           live_ = false;
+          reportStatus(label("retry"));
           buffer();
           announce(label("retry"), true);
           break;
         case "error":
+          reportStatus(m.message);
           announce(m.message, true);
           if (!m.retryable) {
             live_ = false;
@@ -243,10 +253,12 @@
 
   // Activa o desactiva la descripción en esta pestaña; responde si hay vídeo donde describir.
   function setEnabled(value) {
+    if (value && !player) sync();
     if (value && !player) return false;
     if (settings.enabled === value) return true;
     player?.finish(true, false);
     settings.enabled = value;
+    reportStatus(value ? label("preparingDots") : "");
     if (value) connect();
     else disconnect();
     announce(label(value ? "on" : "off"));
@@ -256,6 +268,7 @@
 
   chrome.runtime.onMessage.addListener((m, _sender, reply) => {
     if (m.command === "setEnabled") reply({ ok: setEnabled(m.enabled === true) });
+    else if (m.command === "getStreamStatus") reply({ text: streamStatus });
     else if (m.command) command(m.command);
   });
   document.addEventListener("keydown", e => {

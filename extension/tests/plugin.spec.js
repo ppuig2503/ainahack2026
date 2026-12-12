@@ -200,8 +200,13 @@ test("A3 · los cuatro atajos de página anuncian su acción y R repite la descr
 
 test.describe("Error", () => {
   test.use({ flags: ["--error", "video_not_allowed"] });
-  test("A3 · el error terminal se anuncia en catalán y no se reconecta", async ({ page, mock }) => {
+  test("A3 · el error terminal se anuncia y también aparece al abrir el popup", async ({ page, mock, browserSession }) => {
     await expect(live(page)).toHaveText("Aquest vídeo no està a la llista permesa");
+    const id = await videoTabId(browserSession.worker);
+    const popup = await browserSession.ctx.newPage();
+    await popup.addInitScript(tab => { chrome.tabs.query = async () => [{ id: tab }]; }, id);
+    await popup.goto(browserSession.popupURL + "/src/popup.html");
+    await expect(popup.locator("#status")).toHaveText("Aquest vídeo no està a la llista permesa");
     await page.waitForTimeout(1400);
     expect(mock().filter(r => r.message.type === "hello")).toHaveLength(1);
   });
@@ -250,7 +255,7 @@ test("A3 · sin vídeo el botón se queda desactivado y lo dice", async ({ brows
   const options = await browserSession.ctx.newPage();
   await options.goto(browserSession.popupURL + "/src/popup.html");
   await options.getByRole("button").click();
-  await expect(options.locator("#status")).toHaveText("No hi ha cap vídeo en aquesta pàgina");
+  await expect(options.locator("#status")).toContainText("No es detecta cap vídeo");
   await expect(options.getByRole("button")).toHaveAttribute("aria-pressed", "false");
 });
 

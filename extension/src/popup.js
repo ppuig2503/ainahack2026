@@ -15,7 +15,15 @@
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   const ask = type => chrome.runtime.sendMessage({ type, tabId: tab?.id })
     .catch(() => ({ enabled: false, status: "genericError" }));
-  render((await ask("getState")).enabled);
+  chrome.runtime.onMessage.addListener((message, sender) => {
+    if (message.type === "streamStatus" && sender.tab?.id === tab?.id) status.textContent = message.text;
+  });
+  const initial = await ask("getState");
+  render(initial.enabled);
+  if (initial.enabled && tab?.id != null) {
+    const stream = await chrome.tabs.sendMessage(tab.id, { command: "getStreamStatus" }).catch(() => null);
+    if (stream) status.textContent = stream.text;
+  }
   button.focus();
 
   button.onclick = async () => {

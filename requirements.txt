@@ -13,7 +13,8 @@ python-dotenv>=1.0
 
 # Vídeo y audio
 ffmpeg-python>=0.2    # requiere ffmpeg instalado en el sistema (brew install ffmpeg)
-scenedetect[opencv]>=0.6
+scenedetect>=0.6
+opencv-python
 silero-vad>=5.1
 torch>=2.2
 torchaudio>=2.2
@@ -24,4 +25,4 @@ pillow
 num2words>=0.5.13
 
 # Streaming (fase 2)
-yt-dlp>=2024.0        # descarga de vídeos de YouTube de la allowlist (solo vídeos propios/abiertos)
+yt-dlp[default]>=2025.11.12  # YouTube y resolución de sus desafíos JavaScript

@@ -28,6 +28,7 @@ ALLOW_ANY = "*"
 # YouTube ya casi no ofrece MP4 con audio: vídeo H.264 <=360p + audio m4a, unidos por ffmpeg.
 _YT_FORMAT = ("bv*[height<=360][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=360]+ba"
               "/b[height<=360]/b")
+_JS_RUNTIMES = {"deno": {}, "node": {}}
 
 
 @dataclass(frozen=True)
@@ -71,7 +72,7 @@ def _yt_metadata(video_id: str) -> dict:
     """Metadatos de YouTube sin descargar (síncrono)."""
     import yt_dlp
 
-    opts = {"quiet": True, "no_warnings": True, "skip_download": True}
+    opts = {"quiet": True, "no_warnings": True, "skip_download": True, "js_runtimes": _JS_RUNTIMES}
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
     return {"duration": info.get("duration"), "title": info.get("title")}
@@ -96,6 +97,7 @@ def _yt_download(video_id: str, dest: Path) -> None:
         "merge_output_format": "mp4",
         "outtmpl": str(tmp),
         "noplaylist": True,
+        "js_runtimes": _JS_RUNTIMES,
     }
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:

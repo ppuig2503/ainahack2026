@@ -12,7 +12,27 @@ La extensión reproduce la audiodescripción en catalán durante un vídeo de Yo
 
 Con el backend real en el puerto 8000, `http://localhost:8766/watch?local=<id>` reproduce `data/videos/<id>.mp4` y la extensión pide la audiodescripción de ese vídeo local (`source: "local"`). Al saltar hacia atrás, las descripciones que empiezan en la nueva posición o después vuelven a sonar.
 
-Para probar en YouTube, abre directamente una URL `https://www.youtube.com/watch?v=…`. El cliente se conecta con el identificador de esa URL. Los cambios de vídeo dentro de esa pestaña abren una sesión nueva. Si llegas desde la portada de YouTube en una pestaña recién abierta, recarga la página de reproducción para inyectar la extensión.
+Para probar en YouTube, abre un vídeo desde la portada o directamente con una URL `https://www.youtube.com/watch?v=…`. El cliente se conecta con el identificador de esa URL. Los cambios de vídeo dentro de esa pestaña abren una sesión nueva. Después de instalar o actualizar la extensión, recarga las pestañas de YouTube que ya estuvieran abiertas para que se inyecte el script.
+
+## YouTube con audiodescripciones reales en Windows
+
+El simulador del paso anterior **no genera audiodescripciones reales**. Detén el simulador que ocupa el puerto 8000 antes de arrancar el backend real. Desde PowerShell, en la raíz del proyecto:
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+winget install --id Gyan.FFmpeg --exact --accept-package-agreements --accept-source-agreements
+```
+
+Cierra y abre PowerShell para que encuentre `ffmpeg` y `ffprobe`. Instala también Node.js 20 o posterior (o Deno) para que yt-dlp pueda resolver los desafíos JavaScript de YouTube. Copia `.env.example` a `.env` si todavía no existe y configura las claves AINA y Gemini. Después ejecuta:
+
+```powershell
+$env:YT_ALLOWLIST = '*'
+$env:STREAM_OFFLINE = '0'
+.\.venv\Scripts\python.exe -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
+```
+
+Deja esa terminal abierta. En [el diagnóstico del servidor](http://localhost:8000/health), el backend real muestra `keys` y `models`; el simulador solo devuelve `status`. Recarga la extensión en `chrome://extensions`, recarga la pestaña de YouTube y activa el botón. El popup muestra el progreso o el error del servidor. La primera preparación puede tardar varios minutos y utiliza las API configuradas. El servidor admite vídeos accesibles para `yt-dlp` de hasta 600 segundos por defecto; no garantiza acceso a vídeos privados, restringidos o en directo. Ajusta `YT_MAX_SECONDS` y `YT_ALLOWLIST` según tus necesidades antes de arrancar. La opción `*` es para uso local: permite procesar cualquier ID que cumpla esos límites.
 
 ## Atajos
 
@@ -29,7 +49,7 @@ Los atajos funcionan en la página y están registrados en Chrome para la pesta�
 
 El popup de **Descriu** tiene un único botón, «Audiodescripció», con `aria-pressed` y el texto visible «Activada» o «Desactivada». Recibe el foco al abrirse, así que Intro o Espacio lo conmutan de inmediato. Debajo hay una línea de estado (región `aria-live="polite"`) y la drecera real leída con `chrome.commands.getAll`; se cambia en `chrome://extensions/shortcuts`. No hay más controles.
 
-- **Estado por pestaña**, en `chrome.storage.session`. Empieza desactivada. Al activarla en una página con vídeo se abre el flujo `/ws/stream`; al desactivarla se corta la voz, se restaura el volumen y se cierra la conexión. Sin vídeo, dice «No hi ha cap vídeo en aquesta pàgina» y sigue desactivada.
+- **Estado por pestaña**, en `chrome.storage.session`. Empieza desactivada. Al activarla en una página con vídeo se abre el flujo `/ws/stream`; al desactivarla se corta la voz, se restaura el volumen y se cierra la conexión. Sin vídeo, indica que no se detecta y sigue desactivada.
 - **Confirmación sin vista** (botón o Alt+Mayús+D, incluso con el popup cerrado): región viva oculta en la página («Audiodescripció activada/desactivada»), voz breve con `chrome.tts` (`ca-ES`, con la voz por defecto como alternativa), insignia «ON» y título «Descriu: activada/desactivada» en la barra.
 - **Volumen**: la descripción suena al volumen del vídeo (`video.volume`, silenciosa si `muted`), también al usar el control de YouTube. La atenuación no lo modifica: se recuerda el nivel de la persona y se restaura al terminar.
 - **Valores fijos**: atenuación al modo `duck` con el vídeo al 25 %, salida por voz, espera activada, sin texto en pantalla. Se pueden cambiar escribiendo en `chrome.storage.sync` (`mode`, `output`, `duckLevel`, `wait`, `showText`). Alt+Mayús+P alterna atenuación y modo extendido.

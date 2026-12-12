@@ -78,7 +78,7 @@
     "message": "Desactivada"
   },
   "noVideo": {
-    "message": "No hi ha cap vídeo en aquesta pàgina"
+    "message": "No es detecta cap vídeo. Obre un vídeo de YouTube i, si ja era obert, recarrega la pàgina."
   },
   "preparingDots": {
     "message": "Preparant les descripcions…"

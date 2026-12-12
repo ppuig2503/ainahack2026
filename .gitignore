@@ -12,6 +12,7 @@ venv/
 .pytest_cache/
 
 # Datos generados
+tmp/stream-server.*.log
 cache/
 media/
 *.wav
