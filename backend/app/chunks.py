@@ -272,6 +272,9 @@ def _short_error(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {msg}"[:300]
 
 
+PAST_TOLERANCE_SECONDS = 0.5  # (v4) segmentos que empiezan antes del trozo más que esto se descartan
+
+
 def _place(prep: Prepared, results: list, cache_dir: Path | None) -> list[StreamSegment]:
     """Coloca los audios de forma determinista y los escribe como ad-<start>.wav."""
     out = _dir(prep.video_id, cache_dir)
@@ -399,6 +402,8 @@ async def process_chunk(prep: Prepared, n: int, *, steps: Steps, params: dict[st
                                               fix=(lambda t: ctx.fix_names(t, prep.sheet, introduced))
                                               if ctx.reliable(prep.sheet) else None, **v4)
         segments = _place(prep, results, cache_dir)
+        if config.ENGINE_V4:  # un evento pendiente no se dice en un instante ya pasado (otro trozo pudo decirlo ya)
+            segments = [x for x in segments if x.start >= prep.chunk_range(n)[0] - PAST_TOLERANCE_SECONDS]
         stages = {k: round(sum(g.get(k, 0.0) for g in per_gap), 3) for k in _STAGES}
         res = ChunkResult(n, start, end, "done", segments, None,
                           {"wall": round(time.perf_counter() - t0, 3), "stages": stages,
