@@ -46,6 +46,12 @@ SYSTEM_PROMPT = (
 )
 
 
+NAMES_SYSTEM_EXTRA = (
+    " Excepció: pots usar els noms de personatges que se't donin explícitament; "
+    "no en nomenis cap altre."
+)
+
+
 def budget_words(gap: Gap, mode: str) -> int:
     """Palabras que caben: fijo en pausa; en duck, las que se dicen en el hueco."""
     if mode == "pause":
@@ -67,7 +73,7 @@ def clean(text: str) -> str:
 
 
 def build_prompt(vision: VisionResult, decision: Decision,
-                 budget_words: int) -> list[dict]:
+                 budget_words: int, names: tuple[str, ...] = ()) -> list[dict]:
     """Mensajes para ALIA (el texto en pantalla literal no pasa por aquí)."""
     target = max(1, budget_words - WRITE_WORD_MARGIN)
     user = (
@@ -75,7 +81,15 @@ def build_prompt(vision: VisionResult, decision: Decision,
         f"Escriu l'audiodescripció en català amb unes {target} paraules; "
         f"el màxim absolut és {budget_words} paraules. Usa només fets de la descripció."
     )
-    return [{"role": "system", "content": SYSTEM_PROMPT},
+    system = SYSTEM_PROMPT
+    if names:
+        system += NAMES_SYSTEM_EXTRA
+        user += (
+            "\nPersonatges possibles (usa exactament aquests noms en català si la descripció "
+            f"els menciona): {', '.join(names)}. Posa l'article personal correcte («en Goku», "
+            "«la Bulma») només si encaixa. No anomenis ningú que no aparegui a la descripció."
+        )
+    return [{"role": "system", "content": system},
             {"role": "user", "content": user}]
 
 
@@ -120,7 +134,8 @@ def mentions_text_without_content(vision: VisionResult) -> bool:
     return not vision.on_screen_text.strip() and _describes_text(vision.description)
 
 
-def write(vision: VisionResult, decision: Decision, budget_words: int) -> str:
+def write(vision: VisionResult, decision: Decision, budget_words: int,
+          names: tuple[str, ...] = ()) -> str:
     """Redacta la frase en catalán; acorta con reintentos y, si no basta, recorta por frases."""
     if vision.on_screen_text.strip() and (
             decision.tipo == "text" or _describes_text(vision.description)):
@@ -129,7 +144,7 @@ def write(vision: VisionResult, decision: Decision, budget_words: int) -> str:
     if mentions_text_without_content(vision):
         log.info("write: la descripción menciona texto sin contenido legible; se omite")
         return ""
-    raw = aina.chat(build_prompt(vision, decision, budget_words),
+    raw = aina.chat(build_prompt(vision, decision, budget_words, tuple(names)),
                     temperature=0.1, max_tokens=WRITE_MAX_TOKENS)
     text = clean(raw)
     for _ in range(WRITE_MAX_SHORTEN_TRIES):

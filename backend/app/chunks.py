@@ -30,6 +30,7 @@ from typing import Any
 
 from . import cache
 from .config import MIN_GAP_SECONDS, settings
+from .pipeline import context as ctx
 from .pipeline.decide import PrevDescription
 from .pipeline.gaps import Gap, find_gaps
 from .pipeline.ingest import IngestResult, Shot, ingest
@@ -38,7 +39,7 @@ from .schemas import StreamSegment, stream_segment_id
 
 log = logging.getLogger("descriu.chunks")
 
-PREPARED_VERSION = 1
+PREPARED_VERSION = 2
 TAIL_TOLERANCE = 0.5  # s
 _STAGES = ("vision", "decide", "write", "speak")
 
@@ -54,6 +55,7 @@ class Prepared:
     gaps: list[Gap]
     context: str = ""
     chunk_seconds: float = 30.0
+    sheet: ctx.VideoSheet | None = None
     n_chunks: int = field(init=False)
 
     def __post_init__(self) -> None:
@@ -146,7 +148,8 @@ def _gap_from(d: dict) -> Gap:
 
 def _prepared_key(video_path: Path, min_gap: float, steps: Steps) -> dict[str, Any]:
     return {"video": cache.fingerprint(video_path), "min_gap": min_gap,
-            "transcribe": steps.transcribe is not None, "version": PREPARED_VERSION}
+            "transcribe": steps.transcribe is not None,
+            "sheet_gemini": "vision" not in steps.stubbed, "version": PREPARED_VERSION}
 
 
 def _load_prepared(video_id: str, video_path: Path, key: dict, chunk_seconds: float,
@@ -158,7 +161,8 @@ def _load_prepared(video_id: str, video_path: Path, key: dict, chunk_seconds: fl
         ing = IngestResult(video_id, video_path, Path(data["audio_path"]), data["duration"],
                            [Shot(s["start"], s["end"]) for s in data["shots"]])
         return Prepared(video_id, video_path, data["duration"], ing, [_gap_from(g) for g in data["gaps"]],
-                        data["context"], chunk_seconds)
+                        data["context"], chunk_seconds,
+                        ctx.VideoSheet.model_validate(data["sheet"]) if data.get("sheet") else None)
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
@@ -189,24 +193,29 @@ async def prepare(video_id: str, video_path: str | Path, *, min_gap: float = MIN
                 log.warning("transcribe falló, se sigue sin contexto: %s", exc)
                 return ""
 
-        gaps, context = await asyncio.gather(
+        async def sheet_task() -> ctx.VideoSheet | None:
+            # load_or_build_sheet nunca lanza: sin ficha, el pipeline sigue igual.
+            return await asyncio.to_thread(ctx.load_or_build_sheet, video_id, video_path, ing.duration,
+                                           use_gemini="vision" not in steps.stubbed, cache_dir=cache_dir)
+
+        (gaps, context), sheet = await asyncio.gather(asyncio.gather(
             _call("gaps", find_gaps, ing.audio_path, ing.shots, min_gap, ing.duration, timing=totals),
             transcribe(),
-        )
+        ), sheet_task())
         gaps = list(gaps)
         log.info("%s: preparado, %d huecos (min_gap=%.1f s)", video_id, len(gaps), min_gap)
         _write_json(_dir(video_id, cache_dir) / "prepared.json", {
             "key": key, "duration": ing.duration, "audio_path": str(ing.audio_path),
             "shots": [_shot_to(s) for s in ing.shots], "gaps": [_gap_to(g) for g in gaps],
-            "context": context, "timings": totals})
-        return Prepared(video_id, video_path, ing.duration, ing, gaps, context, chunk_seconds)
+            "context": context, "sheet": sheet.model_dump() if sheet else None, "timings": totals})
+        return Prepared(video_id, video_path, ing.duration, ing, gaps, context, chunk_seconds, sheet)
 
 
 def params(prep: Prepared, steps: Steps, min_gap: float) -> dict[str, Any]:
     """Parámetros que invalidan la caché de los trozos."""
     return _norm({"video": cache.fingerprint(prep.video_path), "min_gap": min_gap, "stubbed": steps.stubbed,
                   "pipeline_version": PIPELINE_VERSION, "chunk_seconds": prep.chunk_seconds,
-                  "context": bool(prep.context)})
+                  "context": bool(prep.context), "sheet": ctx.sheet_digest(prep.sheet)})
 
 
 # --- trozos --------------------------------------------------------------------
@@ -264,6 +273,18 @@ def _place(prep: Prepared, results: list, cache_dir: Path | None) -> list[Stream
     return segments
 
 
+def _introduced(prep: Prepared, n: int, params: dict[str, Any], cache_dir: Path | None) -> list[str]:
+    """Personajes de la ficha ya nombrados en los trozos anteriores terminados en caché."""
+    if not ctx.reliable(prep.sheet):
+        return []
+    texts = []
+    for k in range(n):
+        res = load_chunk(prep, k, params, cache_dir)
+        if res is not None and res.status == "done":
+            texts += [s.text.get("ca", "") for s in res.segments]
+    return ctx.introduced_names(prep.sheet, texts)
+
+
 async def process_chunk(prep: Prepared, n: int, *, steps: Steps, params: dict[str, Any],
                         cache_dir: Path | None = None, sem: asyncio.Semaphore | None = None,
                         retry_failed: bool = True) -> ChunkResult:
@@ -280,8 +301,10 @@ async def process_chunk(prep: Prepared, n: int, *, steps: Steps, params: dict[st
             last = before.segments[-1]
             prev = PrevDescription(text=last.text["ca"], end=last.end)
         ing = dataclasses.replace(prep.ing, video_id=prep.video_id)
+        hint = ctx.with_introduced(ctx.vision_hint(prep.sheet), _introduced(prep, n, params, cache_dir))
         results, per_gap = await process_gaps(ing, prep.gaps_in(n), steps, prep.context, prev=prev, sem=sem,
-                                              cache_dir=cache_dir)
+                                              cache_dir=cache_dir, sheet_hint=hint,
+                                              names=tuple(ctx.writer_names(prep.sheet)))
         segments = _place(prep, results, cache_dir)
         stages = {k: round(sum(g.get(k, 0.0) for g in per_gap), 3) for k in _STAGES}
         res = ChunkResult(n, start, end, "done", segments, None,

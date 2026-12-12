@@ -77,7 +77,7 @@ def extract_frames(video: Path, gap: Gap, out_dir: Path | None = None) -> list[P
     return paths
 
 
-def build_prompt(has_prev_shot: bool, context: str = "") -> str:
+def build_prompt(has_prev_shot: bool, context: str = "", sheet_hint: str = "") -> str:
     """Prompt en inglés para Gemini."""
     lines = [
         "You are an audio-description assistant for blind and low-vision viewers.",
@@ -92,6 +92,12 @@ def build_prompt(has_prev_shot: bool, context: str = "") -> str:
         " words; ignore background writing (chalkboards, posters, labels,"
         " clothing) and partially visible or cut-off words; empty string if none.",
     ]
+    if sheet_hint.strip():
+        # Con ficha: se puede nombrar a los personajes listados, solo si encajan con su aspecto.
+        lines[3] = ("Name a listed character ONLY when they clearly match the listed appearance in these "
+                    "frames; otherwise describe them visually "
+                    'such as "a woman" or "a man with a hat". Never name anyone not in the list.')
+        lines.append(sheet_hint.strip())
     if has_prev_shot:
         lines.append(
             "The last image is the previous shot: use it only to know what is new. Describe only the current shot (the other images); never describe the previous shot."
@@ -113,9 +119,9 @@ def clean_on_screen_text(text: str) -> str:
     return collapsed
 
 
-def describe(gap: Gap, frames: list[Path], context: str = "") -> VisionResult:
+def describe(gap: Gap, frames: list[Path], context: str = "", sheet_hint: str = "") -> VisionResult:
     """Describe el hueco con Gemini (modelo de `settings.gemini_model`)."""
-    prompt = build_prompt(gap.prev_shot is not None, context)
+    prompt = build_prompt(gap.prev_shot is not None, context, sheet_hint)
     raw = describe_images(frames, prompt, response_schema=RESPONSE_SCHEMA)
     try:
         result = VisionResult.model_validate_json(raw)
