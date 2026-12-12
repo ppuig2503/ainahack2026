@@ -362,6 +362,7 @@ def test_decide_mode_cat_threshold(monkeypatch):
     monkeypatch.setattr(config, "DECIDE_MODE", "both")
     assert not d.apply_rules(ans, gap, None).describe
     monkeypatch.setattr(config, "DECIDE_MODE", "cat")
+    monkeypatch.setattr(config, "CAT_MIN_CONFIDENCE", 0.65)
     assert d.apply_rules(ans, gap, None).describe
     ans["aporta"]["confidence"] = 0.6
     assert not d.apply_rules(ans, gap, None).describe
