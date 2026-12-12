@@ -6,7 +6,7 @@ const path = require("node:path");
 
 const dir = path.resolve(__dirname, "..");
 const python = path.join(dir, process.platform === "win32" ? ".test-venv/Scripts/python.exe" : ".test-venv/bin/python");
-const url = "http://localhost:8765/watch?v=TESTVIDEO01";
+const url = "http://localhost:8766/watch?v=TESTVIDEO01";
 const test = base.extend({
   flags: [[], { option: true }],
   mock: async ({ flags }, use, info) => {

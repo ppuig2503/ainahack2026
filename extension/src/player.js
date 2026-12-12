@@ -50,7 +50,8 @@ class DescriptionPlayer {
     const known = this.segments.get(segment.id);
     if (!known) {
       this.segments.set(segment.id, segment);
-      if (this.video.currentTime > segment.start + 1) this.played.add(segment.id);
+      // Durante un anuncio de YouTube, currentTime es el del anuncio, no el del vídeo.
+      if (!this.inAd() && this.video.currentTime > segment.start + 1) this.played.add(segment.id);
     }
     const entry = known || segment;
     if (!entry.url && !entry.pending) {
@@ -58,6 +59,15 @@ class DescriptionPlayer {
       request(entry.id);
     }
     this.check();
+  }
+
+  // Al saltar hacia atrás, los segmentos que empiezan en la nueva posición o después vuelven
+  // a poder sonar (también los que llegaron tarde tras un salto hacia delante).
+  rewind() {
+    const t = this.video.currentTime;
+    if (this.lastTime == null || t >= this.lastTime - 0.5) return;
+    for (const s of this.segments.values()) if (s.start >= t - 0.25) this.played.delete(s.id);
+    this.lastTime = t;
   }
 
   supply(id, data, mime) {
@@ -78,6 +88,7 @@ class DescriptionPlayer {
       return;
     }
     const t = this.video.currentTime;
+    if (!this.video.seeking) this.lastTime = t;
     if (this.active && !this.active.pause && !this.active.replay && t >= this.active.segment.end) this.finish(false);
     if (this.active || !this.settings.enabled) return;
     let next;
