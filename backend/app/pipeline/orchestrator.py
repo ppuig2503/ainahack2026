@@ -53,7 +53,11 @@ from .write import LITERAL_PREFIX, budget_words, rewrite_strict, translate_liter
 
 log = logging.getLogger("descriu.pipeline")
 
-PIPELINE_VERSION = 12  # 12: ficha de contexto (nombres de personajes de los metadatos) en historia, visión y redacción; 11: 11: camino simple de los momentos clave (frase catalana de la historia, apertura de la historia, sin etiquetas ni uniones); 10: pausas clave en cortes de frase, kind, apertura determinista, reparto de la historia, STORY_RUNS; 9: pasada de historia (momentos clave, ambientación); 8: Gemini mira el vídeo de cada ventana; 7: motor de dos listas (eventos + huecos); 6: nombres de personajes
+PIPELINE_VERSION = 12  # sin ENGINE_V4; con v4, PIPELINE_VERSION_V4 (usa `pipeline_version()`). 12: ficha de contexto (nombres de personajes de los metadatos) en historia, visión y redacción; 11: 11: camino simple de los momentos clave (frase catalana de la historia, apertura de la historia, sin etiquetas ni uniones); 10: pausas clave en cortes de frase, kind, apertura determinista, reparto de la historia, STORY_RUNS; 9: pasada de historia (momentos clave, ambientación); 8: Gemini mira el vídeo de cada ventana; 7: motor de dos listas (eventos + huecos); 6: nombres de personajes
+# 13 (ENGINE_V4): márgenes de entrada/cola en los huecos, huecos de 1,2 s, 3 palabras/s y etiquetas en huecos
+# cortos, tipo de evento (acción/reacción primero), lugar solo al cambiar de escena, densidad objetivo y
+# cobertura mínima, huecos largos encadenados y Gemini con razonamiento bajo y refuerzo.
+PIPELINE_VERSION_V4 = 13
 ATTEMPTS = 3
 FIT_EPSILON = 1e-6  # s; tolerancia al comparar duración de audio y hueco
 BACKOFF = 0.5  # s; se duplica en cada reintento (0,5 / 1 / 2)
@@ -180,7 +184,7 @@ def _lock(video_id: str) -> asyncio.Lock:
     return _locks.setdefault(key, asyncio.Lock())
 
 
-async def process(video_path: str | Path, *, min_gap: float = MIN_GAP_SECONDS, offline: bool = False,
+async def process(video_path: str | Path, *, min_gap: float | None = None, offline: bool = False,
                   force: bool = False, steps: Steps | None = None,
                   cache_dir: Path | None = None) -> Manifest:
     """Manifest del vídeo; de la caché si es válido (salvo `force`)."""
@@ -188,9 +192,10 @@ async def process(video_path: str | Path, *, min_gap: float = MIN_GAP_SECONDS, o
     if not video_path.is_file():
         raise FileNotFoundError(video_path)
     steps = steps or default_steps(offline)
+    min_gap = config.min_gap() if min_gap is None else min_gap
     video_id = video_path.stem
     sheet = await asyncio.to_thread(_sheet_for, video_id, video_path, steps, cache_dir)
-    params = {"min_gap": min_gap, "stubbed": steps.stubbed, "pipeline_version": PIPELINE_VERSION,
+    params = {"min_gap": min_gap, "stubbed": steps.stubbed, "pipeline_version": pipeline_version(),
               "engine": engine_mode(steps), "sheet": ctx.sheet_digest(sheet)}
     if not force and (hit := cache.load(video_id, video_path, params, cache_dir)):
         return hit
@@ -291,6 +296,11 @@ def adopt_story_cast(memory: VideoMemory, story: Any) -> None:
     cast = list(getattr(story, "cast", None) or [])
     if cast:
         memory.cast, memory.cast_fixed = cast, True
+
+
+def pipeline_version() -> int:
+    """Versión del pipeline vigente (depende de ENGINE_V4, leído en tiempo de ejecución)."""
+    return PIPELINE_VERSION_V4 if config.ENGINE_V4 else PIPELINE_VERSION
 
 
 def engine_mode(steps: Steps) -> str:
@@ -739,7 +749,7 @@ def _main() -> None:
     p.add_argument("video", type=Path)
     p.add_argument("--offline", action="store_true", help="sin visión/decisión reales (stubs)")
     p.add_argument("--force", action="store_true", help="ignora la caché")
-    p.add_argument("--min-gap", type=float, default=MIN_GAP_SECONDS)
+    p.add_argument("--min-gap", type=float, default=None)
     args = p.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     manifest = asyncio.run(process(args.video, min_gap=args.min_gap, offline=args.offline, force=args.force))

@@ -23,7 +23,8 @@ from fastapi import APIRouter, WebSocket
 from starlette.websockets import WebSocketDisconnect, WebSocketState
 
 from . import chunks, sources
-from .config import MIN_GAP_SECONDS, settings
+from . import config
+from .config import settings
 from .pipeline.orchestrator import Steps, default_steps, offline_steps
 from .scheduler import get_scheduler
 
@@ -240,7 +241,7 @@ async def _session(ws: WebSocket, st: _State) -> None:
             break
         await send(_status("processing", st.position, "Analitzant el vídeo"))
 
-    min_gap = MIN_GAP_SECONDS
+    min_gap = config.min_gap()
     params = chunks.params(prep, steps, min_gap)
     # Instantánea de la caché y alta sin esperar entre ambas: no se pierde ningún segmento.
     cached = _order(chunks.cached_segments(prep, params, cache_dir), st.position)

@@ -29,7 +29,7 @@ from dataclasses import asdict, dataclass
 from functools import lru_cache
 from pathlib import Path
 
-from backend.app.config import MIN_GAP_SECONDS
+from backend.app import config
 from backend.app.pipeline.ingest import SAMPLE_RATE, Shot
 
 # Probabilidad mínima de voz de Silero (por defecto 0,5).
@@ -126,15 +126,32 @@ def _make_gap(start: float, end: float, shots: list[Shot], idx: int | None = Non
     )
 
 
+def ad_margins(start: float, end: float, after_speech: bool, before_speech: bool) -> tuple[float, float]:
+    """(v4) El hueco [start, end) con los márgenes de la AD profesional: entra AD_LEAD_IN_SECONDS después de
+    la frase anterior y acaba AD_TAIL_MARGIN_SECONDS antes de la siguiente, sin dejarlo nunca por debajo de
+    AD_MIN_EFFECTIVE_SECONDS (ni de lo que medía si ya era menor). Solo se recorta el lado que toca voz."""
+    raw = end - start
+    lead = min(config.AD_LEAD_IN_SECONDS, max(0.0, raw - config.AD_MIN_EFFECTIVE_SECONDS) / 2) if after_speech else 0.0
+    slack = max(0.0, raw - lead - config.AD_MIN_EFFECTIVE_SECONDS)
+    tail = min(config.AD_TAIL_MARGIN_SECONDS, slack / 2) if before_speech else 0.0
+    return start + lead, end - tail
+
+
 def gaps_from_speech(
     speech: list[tuple[float, float]],
     shots: list[Shot],
     duration: float | None = None,
-    min_gap: float = MIN_GAP_SECONDS,
+    min_gap: float | None = None,
 ) -> list[Gap]:
-    """Huecos de al menos `min_gap` s entre los tramos de voz dados."""
+    """Huecos de al menos `min_gap` s (por defecto `config.min_gap()`) entre los tramos de voz dados.
+
+    Con ENGINE_V4, cada hueco se recorta con `ad_margins` (el filtro `min_gap` mira la duración bruta).
+    El primer hueco, si empieza antes de OPENING_MERGE_SECONDS, no se recorta: es la apertura y debe
+    comportarse igual que sin v4.
+    """
     if not shots:
         raise ValueError("hace falta al menos un plano")
+    min_gap = config.min_gap() if min_gap is None else min_gap
     duration = max(duration or 0.0, shots[-1].end)
 
     if not speech:  # Sin diálogo: cada plano es un hueco.
@@ -146,9 +163,15 @@ def gaps_from_speech(
 
     gaps: list[Gap] = []
     cursor = 0.0
-    for s_start, s_end in sorted(speech) + [(duration, duration)]:
+    regions = sorted(speech)
+    last = len(regions)  # índice del final del vídeo en la lista de abajo
+    for k, (s_start, s_end) in enumerate(regions + [(duration, duration)]):
         if s_start - cursor >= min_gap - _EPS:
-            gaps.append(_make_gap(cursor, s_start, shots))
+            start, end = cursor, s_start
+            if config.ENGINE_V4 and not (not gaps and cursor < config.OPENING_MERGE_SECONDS):
+                # tras voz si ya hubo un tramo antes (k > 0); antes de voz si no es el final del vídeo
+                start, end = ad_margins(cursor, s_start, after_speech=k > 0, before_speech=k < last)
+            gaps.append(_make_gap(start, end, shots))
         cursor = max(cursor, s_end)
     return gaps
 
@@ -156,10 +179,10 @@ def gaps_from_speech(
 def find_gaps(
     wav: str | Path,
     shots: list[Shot],
-    min_gap: float = MIN_GAP_SECONDS,
+    min_gap: float | None = None,
     duration: float | None = None,
 ) -> list[Gap]:
-    """Huecos sin voz de al menos `min_gap` segundos (por defecto 2,0 s)."""
+    """Huecos sin voz de al menos `min_gap` segundos (por defecto `config.min_gap()`: 2,0 s; 1,2 s con v4)."""
     return gaps_from_speech(detect_speech(wav), shots, duration, min_gap)
 
 
@@ -168,7 +191,7 @@ if __name__ == "__main__":
 
     p = argparse.ArgumentParser(description="Huecos sin voz por vídeo y umbral.")
     p.add_argument("videos", nargs="+")
-    p.add_argument("--min-gap", type=float, nargs="+", default=[MIN_GAP_SECONDS])
+    p.add_argument("--min-gap", type=float, nargs="+", default=[config.min_gap()])
     p.add_argument("-v", "--verbose", action="store_true", help="lista cada hueco")
     args = p.parse_args()
 
