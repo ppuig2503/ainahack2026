@@ -23,11 +23,14 @@
   const videoUrl = (id) => `/media/${encodeURIComponent(id)}/video.mp4`;
 
   // --- Elements -------------------------------------------------------------
-  const $ = (id) => document.getElementById(id);
+  // Elements que falten (l'estudi no té menú de vídeos ni llista pròpia) es converteixen en nodes
+  // solts: el reproductor els pot escriure sense comprovar res.
+  const $ = (id) => document.getElementById(id) || document.createElement("div");
+  const has = (id) => !!document.getElementById(id);
   const video = $("video");
   const adAudio = $("ad-audio");
   const caption = $("ad-caption");
-  const videoSelect = $("video-select");
+  const videoChoices = $("video-choices");
   const processBtn = $("process-btn");
   const processStatus = $("process-status");
   const processText = $("process-text");
@@ -334,25 +337,37 @@
     s = s.charAt(0).toUpperCase() + s.slice(1);
     return s.length > MAX_TITLE ? s.slice(0, MAX_TITLE - 1).trimEnd() + "…" : s;
   }
-  const optionLabel = (v) =>
-    (VIDEOS[v.id] ? VIDEOS[v.id].title : prettifyId(v.id)) +
-    (v.processed ? " (processat)" : "");
+  
+  // El menú es construeix a partir del backend (GET /videos): un grup de ràdios, un per vídeo.
+  const selectedVideo = () => {
+    const on = videoChoices.querySelector("input:checked");
+    return on ? on.value : "";
+  };
 
-  // El menú es construeix a partir del backend (GET /videos).
   async function loadVideoMenu() {
     try {
       const res = await fetch("/videos");
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const videos = await res.json();
       if (!Array.isArray(videos) || videos.length === 0) throw new Error("No hi ha cap vídeo disponible");
-      videoSelect.replaceChildren(...videos.map((v) => {
-        const opt = document.createElement("option");
-        opt.value = v.id;
-        opt.textContent = optionLabel(v);
-        return opt;
+      videoChoices.replaceChildren(...videos.map((v, i) => {
+        const info = VIDEOS[v.id] || { title: prettifyId(v.id), desc: "" };
+        const label = document.createElement("label");
+        label.className = "choice";
+        const input = document.createElement("input");
+        input.type = "radio";
+        input.name = "video";
+        input.value = v.id;
+        input.checked = i === 0;
+        input.addEventListener("change", () => loadVideo(input.value));
+        const title = document.createElement("strong");
+        title.textContent = info.title + (v.processed ? " (ja processat)" : "");
+        const desc = document.createElement("span");
+        desc.textContent = info.desc;
+        label.append(input, title, desc);
+        return label;
       }));
-      videoSelect.value = videos[0].id;
-      loadVideo(videoSelect.value);
+      loadVideo(videos[0].id);
     } catch (err) {
       processBtn.disabled = true;
       processStatus.hidden = false;
@@ -409,22 +424,17 @@
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "segment-btn";
+      const modeText = seg.mode === "pause" ? "pausa el vídeo" : "atenua el vídeo";
       btn.setAttribute("aria-label",
-        `Vés a ${fmtClock(seg.start)}: ${segText(seg)}${seg.review ? ". Pendent de revisió" : ""}`);
+        `Vés a ${fmtClock(seg.start)}, ${modeText}: ${segText(seg)}${seg.review ? ". Pendent de revisió" : ""}`);
       btn.innerHTML = `
-        <span class="seg-thumb" aria-hidden="true">
-          <span class="ad-badge">AD</span>
-          <span class="seg-time">${fmtClock(seg.start)}</span>
-        </span>
-        <span class="seg-body">
+        <span class="seg-time" aria-hidden="true">[${fmtClock(seg.start)}]</span>
+        <span class="seg-body" aria-hidden="true">
           <span class="seg-text"></span>
           <span class="seg-meta">
             <span>${(seg.end - seg.start).toFixed(1)} s</span>
-            <span>·</span>
-            <span>${seg.mode === "pause" ? "pausa el vídeo" : "atenua el vídeo"}</span>
-            <span>·</span>
-            <span title="Confiança">${Math.round(seg.confidence * 100)} %</span>
-            ${seg.review ? '<span class="badge review">Per revisar</span>' : ""}
+            <span>${modeText}</span>
+            ${seg.review ? '<span class="badge">per revisar</span>' : ""}
           </span>
         </span>`;
       btn.querySelector(".seg-text").textContent = segText(seg);
@@ -477,7 +487,6 @@
     const info = VIDEOS[id] || { title: prettifyId(id), desc: "" };
     videoTitle.textContent = info.title;
     videoDesc.textContent = info.desc;
-    document.title = `${info.title} · Descriu`;
     processStatus.hidden = true;
     renderSegments();
     updateTimeline();
@@ -495,7 +504,7 @@
   }
 
   async function processVideo() {
-    const id = videoSelect.value;
+    const id = selectedVideo();
     processBtn.disabled = true;
     processBtn.setAttribute("aria-busy", "true");
     processStatus.hidden = false;
@@ -918,8 +927,7 @@
   adToggle.addEventListener("click", () => setAdEnabled(!state.adEnabled));
   extendedToggle.addEventListener("click", () => setExtended(!state.extended));
   adVolume.addEventListener("input", () => { adAudio.volume = Number(adVolume.value); });
-  processBtn.addEventListener("click", () => startStreaming(videoSelect.value));
-  videoSelect.addEventListener("change", () => loadVideo(videoSelect.value));
+  processBtn.addEventListener("click", () => startStreaming(selectedVideo()));
 
   document.addEventListener("keydown", (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -946,9 +954,47 @@
   // Les veus del navegador es carreguen de manera asíncrona.
   if ("speechSynthesis" in window) speechSynthesis.getVoices();
 
-  // Exposat per a proves i per a T16/T17.
-  window.descriu = { state, loadManifest, loadVideo, processVideo, startStreaming, buildVtt };
+  // --- API per a l'editor de l'estudi ---------------------------------------
+  // L'editor manté la llista de segments i la hi dona al reproductor, que només els locuta.
+  function setSegments(segments) {
+    const sorted = [...segments].sort((a, b) => a.start - b.start);
+    state.manifest = { segments: sorted };
+    state.segments = sorted;
+    attachTrack(sorted);
+    renderSegments();
+    const t = video.currentTime;
+    state.played = new Set();
+    sorted.forEach((seg) => { if (t > seg.start + START_WINDOW || t >= seg.end) state.played.add(seg.id); });
+    if (state.active && !sorted.some((s) => s.id === state.active.id)) endActive({ resume: true });
+  }
+
+  // Només la veu d'una descripció (sense moure el vídeo); una altra provarda o un seek la talla.
+  let previewing = null;
+  function previewVoice(seg) {
+    stopPreview();
+    previewing = speak(seg);
+    previewing.done.then(() => { previewing = null; });
+    return previewing.done;
+  }
+  function stopPreview() {
+    if (previewing) previewing.cancel();
+    previewing = null;
+  }
+
+  // La descripció en context: el vídeo comença uns segons abans i la hi locuta el reproductor.
+  function previewInContext(seg, lead = 3) {
+    endActive();
+    stopPreview();
+    state.adEnabled = true;
+    adToggle.setAttribute("aria-pressed", "true");
+    video.currentTime = Math.max(0, seg.start - lead);
+    video.play().catch(() => {});
+  }
+
+  // Exposat per a proves i per a l'editor.
+  window.descriu = { state, loadManifest, loadVideo, processVideo, startStreaming, buildVtt, setSegments,
+                     previewVoice, stopPreview, previewInContext, fmtClock };
 
   syncPlayState();
-  loadVideoMenu();
+  if (has("video-choices")) loadVideoMenu();
 })();
