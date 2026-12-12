@@ -96,11 +96,19 @@ NAME_LINES_MAX: int = 300  # líneas ya procesadas que se recuerdan
 PAUSE_MIN_INTERVAL_SECONDS: float = 45.0
 # Motor de dos listas: "events" (eventos visuales + huecos, ver pipeline/scheduler_ad.py) o
 # "gaps" (una visión por hueco, el camino anterior).
-ENGINE_MODE: str = _env("ENGINE_MODE", default="gaps")
+ENGINE_MODE: str = _env("ENGINE_MODE", default="events")
 EVENT_WINDOW_SECONDS: float = 30.0  # tramo de vídeo que cubre cada llamada de eventos a Gemini
 EVENTS_PER_WINDOW: int = 6  # máximo de eventos por ventana
 EVENT_GRID_FRAMES: int = 12  # fotogramas (graella) por ventana
 EVENT_GRID_COLUMNS: int = 4
+# Entrada de visión del motor de eventos: "video" (clip de la ventana) o "grid" (graella de fotogramas).
+VISION_INPUT: str = _env("VISION_INPUT", default="video")
+EVENTS_VIDEO_HEIGHT: int = 360  # alto del clip enviado a Gemini
+EVENTS_VIDEO_CRF: int = 30
+EVENTS_VIDEO_MAX_MB: float = 8.0  # clip mayor que esto: esa ventana vuelve a la graella
+EVENTS_TEXT_CHECK_WIDTH: int = 960  # ancho del fotograma con el que se confirma un texto en pantalla
+# Rótulos de cadena/marca de agua que nunca cuentan como texto en pantalla (normalizados: a-z0-9).
+EVENTS_IGNORED_TEXTS: frozenset[str] = frozenset({"3cat", "super3", "super", "tv3", "3catinfo", "clan", "324"})
 EVENT_MAX_AGE: float = 25.0  # un evento más antiguo que esto (respecto al hueco) caduca
 EVENT_LOW_SLOT_SECONDS: float = 4.0  # un evento de importancia 1 solo entra en huecos de al menos esto
 EVENT_COMBINE_MIN_WORDS: int = 16  # presupuesto de palabras mínimo para unir dos eventos en una frase

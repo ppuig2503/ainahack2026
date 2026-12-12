@@ -42,13 +42,20 @@ def split_windows(span: Window, size: float = EVENT_WINDOW_SECONDS) -> list[Wind
 
 def event_vision(events: tuple[Event, ...]) -> VisionResult:
     """Visión sintética para la cadena de redacción: las descripciones de los eventos, en orden."""
-    sentences = [e.description if e.description.endswith((".", "!", "?")) else e.description + "."
-                 for e in events]
+    sentences = [_sentence(e) for e in events]
     texts = [e.on_screen_text for e in sorted(events, key=lambda e: -e.importance) if e.on_screen_text]
     people = list(dict.fromkeys(p for e in events for p in e.people))
     place = next((e.place for e in reversed(events) if e.place), "")
     return VisionResult(description=" ".join(sentences), on_screen_text=texts[0] if texts else "",
                         place=place, people=people)
+
+
+def _sentence(e: Event) -> str:
+    """Descripción del evento terminada en punto, con sus expresiones visibles si las hay."""
+    text = e.description if e.description.endswith((".", "!", "?")) else e.description + "."
+    if e.visible_expressions:
+        text += f" Visible: {', '.join(e.visible_expressions)}."
+    return text
 
 
 def pause_gap(ing: Any, at: float, events: tuple[Event, ...]) -> Gap:

@@ -122,7 +122,7 @@ def starts(results):
 def test_engine_mode_switch(tmp_path):
     vision_calls = []
     steps = make_steps({0.0: [Event(2.0, "A man opens a door", importance=2)]}, vision_calls=vision_calls)
-    assert orch.engine_mode(steps) == "gaps" and config.ENGINE_MODE == "gaps"
+    assert orch.engine_mode(steps) == "events" and config.ENGINE_MODE == "events"  # por defecto en esta rama
     old = run(steps, [gap(3, 8)], mode="gaps", tmp=tmp_path, span=WINDOW)
     assert vision_calls == [3] and starts(old[0]) == [(3, "duck")]
     vision_calls.clear()

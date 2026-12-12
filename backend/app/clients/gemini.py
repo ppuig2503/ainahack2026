@@ -63,3 +63,22 @@ def describe_images(
     if not response.text or not response.text.strip():
         raise ValueError("Gemini devolvió una respuesta vacía")
     return response.text
+
+
+def describe_video(data: bytes, prompt: str, *, model: str | None = None,
+                   response_schema: dict[str, Any] | None = None) -> str:
+    """Envía un clip mp4 (en línea, sin audio) y un prompt a Gemini; devuelve el texto (JSON si hay schema)."""
+    from google.genai import types
+
+    if not data:
+        raise ValueError("Clip de vídeo vacío")
+    config = None
+    if response_schema is not None:
+        config = types.GenerateContentConfig(response_mime_type="application/json",
+                                             response_schema=response_schema)
+    response = get_client().models.generate_content(
+        model=model or settings.gemini_model,
+        contents=[types.Part.from_bytes(data=data, mime_type="video/mp4"), prompt], config=config)
+    if not response.text or not response.text.strip():
+        raise ValueError("Gemini devolvió una respuesta vacía")
+    return response.text

@@ -49,7 +49,7 @@ from .write import LITERAL_PREFIX, budget_words, rewrite_strict
 
 log = logging.getLogger("descriu.pipeline")
 
-PIPELINE_VERSION = 7  # 7: motor de dos listas (eventos + huecos); 6: nombres de personajes
+PIPELINE_VERSION = 8  # 8: Gemini mira el vídeo de cada ventana; 7: motor de dos listas (eventos + huecos); 6: nombres de personajes
 ATTEMPTS = 3
 FIT_EPSILON = 1e-6  # s; tolerancia al comparar duración de audio y hueco
 BACKOFF = 0.5  # s; se duplica en cada reintento (0,5 / 1 / 2)

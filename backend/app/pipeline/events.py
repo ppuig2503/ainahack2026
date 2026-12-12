@@ -10,16 +10,19 @@ la visión por hueco (`vision.base_rules`).
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from .. import config
 from ..clients.gemini import describe_images
 from ..config import EVENT_GRID_COLUMNS, EVENT_GRID_FRAMES, EVENTS_PER_WINDOW
 from .dialogue import DialogueLine, lines_overlapping
 from .lookback import build_grid, format_time, pick_times
-from .vision import base_rules, clean_on_screen_text
+from .vision import base_rules, clean_on_screen_text, is_ignored_text
 
+log = logging.getLogger("descriu.pipeline")
 MAX_IMPORTANCE = 3
 WINDOW_MARGIN = 1.0  # s; tolerancia al validar que `t` cae dentro de la ventana
 
@@ -52,14 +55,17 @@ class Event:
     place: str = ""
     people: tuple[str, ...] = ()
     scene_start: bool = False
+    visible_expressions: tuple[str, ...] = ()  # expresiones/gestos claramente visibles (sin emociones inferidas)
 
     def to_dict(self) -> dict[str, Any]:
-        return {**asdict(self), "people": list(self.people)}
+        return {**asdict(self), "people": list(self.people),
+                "visible_expressions": list(self.visible_expressions)}
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "Event":
         return cls(float(d["t"]), d["description"], d.get("on_screen_text", ""), int(d.get("importance", 0)),
-                   d.get("place", ""), tuple(d.get("people", ())), bool(d.get("scene_start", False)))
+                   d.get("place", ""), tuple(d.get("people", ())), bool(d.get("scene_start", False)),
+                   tuple(d.get("visible_expressions", ())))
 
 
 def build_events_prompt(window: tuple[float, float], dialogue: str = "") -> str:
@@ -90,12 +96,12 @@ def format_dialogue(lines: list[DialogueLine], start: float, end: float) -> str:
     return "\n".join(f"[{format_time(ln.start)}] {ln.text}" for ln in lines_overlapping(lines, start, end))
 
 
-def _clean_event(raw: Any, window: tuple[float, float]) -> Event | None:
+def _clean_event(raw: Any, window: tuple[float, float], offset: float = 0.0) -> Event | None:
     """Evento válido o None (campos que faltan, `t` fuera de la ventana, descripción vacía)."""
     if not isinstance(raw, dict):
         return None
     try:
-        t = float(raw["t"])
+        t = float(raw["t"]) + offset
         description = " ".join(str(raw["description"]).split())
         importance = int(raw["importance"])
     except (KeyError, TypeError, ValueError):
@@ -103,14 +109,25 @@ def _clean_event(raw: Any, window: tuple[float, float]) -> Event | None:
     if not description or not (window[0] - WINDOW_MARGIN <= t <= window[1] + WINDOW_MARGIN):
         return None
     people = raw.get("people") or []
+    expressions = raw.get("visible_expressions") or []
     return Event(round(min(max(t, window[0]), window[1]), 3), description,
-                 clean_on_screen_text(str(raw.get("on_screen_text") or "")),
+                 _screen_text(raw.get("on_screen_text")),
                  min(max(importance, 0), MAX_IMPORTANCE), " ".join(str(raw.get("place") or "").split()),
-                 tuple(" ".join(str(p).split()) for p in people if str(p).strip()))
+                 tuple(" ".join(str(p).split()) for p in people if str(p).strip()),
+                 visible_expressions=tuple(" ".join(str(x).split()) for x in expressions if str(x).strip()))
 
 
-def parse_events(raw: str, window: tuple[float, float], limit: int = EVENTS_PER_WINDOW) -> list[Event]:
+def _screen_text(value: Any) -> str:
+    """Texto en pantalla limpio; vacío si es un rótulo de cadena o marca de agua."""
+    text = clean_on_screen_text(str(value or ""))
+    return "" if is_ignored_text(text) else text
+
+
+def parse_events(raw: str, window: tuple[float, float], limit: int = EVENTS_PER_WINDOW,
+                 offset: float = 0.0) -> list[Event]:
     """JSON de Gemini -> eventos ordenados por `t`; ValueError si no es JSON con la forma esperada.
+
+    `offset` se suma a cada `t` (tiempos relativos al clip -> absolutos).
 
     Si hay más de `limit`, se quedan los más importantes (a igualdad, los más recientes).
     """
@@ -121,7 +138,7 @@ def parse_events(raw: str, window: tuple[float, float], limit: int = EVENTS_PER_
     items = data.get("events") if isinstance(data, dict) else data
     if not isinstance(items, list):
         raise ValueError(f"Respuesta de eventos sin lista: {raw[:300]!r}")
-    events = [e for e in (_clean_event(i, window) for i in items) if e is not None]
+    events = [e for e in (_clean_event(i, window, offset) for i in items) if e is not None]
     best = sorted(events, key=lambda e: (e.importance, e.t), reverse=True)[:limit]
     return sorted(best, key=lambda e: e.t)
 
@@ -137,7 +154,13 @@ def events_grid(video: Path, window: tuple[float, float], mids: tuple[float, ...
 
 def describe_events(video: Path, window: tuple[float, float], mids: tuple[float, ...], dialogue: str,
                     frames_dir: Path) -> list[Event]:
-    """Eventos de la ventana con Gemini (una llamada)."""
+    """Eventos de la ventana con Gemini: el vídeo (VISION_INPUT="video") o, si no, la graella."""
+    if config.VISION_INPUT == "video":
+        from .events_video import ClipTooLarge, describe_events_video
+        try:
+            return describe_events_video(Path(video), window, dialogue, frames_dir)
+        except ClipTooLarge as exc:
+            log.info("ventana %.1f-%.1f s: %s; se usa la graella", *window, exc)
     grid = events_grid(Path(video), window, mids, frames_dir)
     raw = describe_images([grid], build_events_prompt(window, dialogue), response_schema=EVENT_SCHEMA)
     return parse_events(raw, window)

@@ -12,7 +12,7 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from ..clients.gemini import describe_images
-from ..config import MIN_ON_SCREEN_LETTERS, OPENING_FRAME_WINDOW_SECONDS, settings
+from ..config import EVENTS_IGNORED_TEXTS, MIN_ON_SCREEN_LETTERS, OPENING_FRAME_WINDOW_SECONDS, settings
 from .gaps import Gap
 from .lookback import build_grid, format_time, pick_times
 
@@ -170,6 +170,11 @@ def clean_on_screen_text(text: str) -> str:
     if sum(c.isalpha() for c in collapsed) < MIN_ON_SCREEN_LETTERS:
         return ""
     return collapsed
+
+
+def is_ignored_text(text: str) -> bool:
+    """¿Es un logo de cadena o marca de agua (lista EVENTS_IGNORED_TEXTS)?"""
+    return "".join(c for c in text.lower() if c.isalnum()) in EVENTS_IGNORED_TEXTS
 
 
 def describe(gap: Gap, frames: list[Path], context: str = "") -> VisionResult:
