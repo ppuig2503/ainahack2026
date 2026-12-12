@@ -18,7 +18,7 @@
   const audio = root.querySelector("audio");
   const caption = root.querySelector("p");
   const announced = new Map();
-  let player, video, id, port, retry, events, tick, ranges = [];
+  let player, video, id, source, port, retry, events, tick, ranges = [];
   let announcementTimer;
 
   function announce(text, automatic = false) {
@@ -45,7 +45,7 @@
       switch (m.type) {
         case "requestHello":
           for (const s of player.segments.values()) s.pending = false;
-          current.postMessage({ type: "hello", protocol: 1, video: { source: "youtube", id },
+          current.postMessage({ type: "hello", protocol: 1, video: { source, id },
                                 position: video.currentTime, playing: !video.paused, rate: video.playbackRate });
           break;
         case "segment":
@@ -93,7 +93,7 @@
     clearInterval(tick);
     events?.abort();
     player?.destroy();
-    player = video = id = null;
+    player = video = id = source = null;
     ranges = [];
     announced.clear();
     host.remove();
@@ -101,20 +101,29 @@
 
   function sync() {
     const url = new URL(location.href);
-    const nextId = url.pathname === "/watch" && url.searchParams.get("v");
+    // En YouTube, ?v=<id de 11 caracteres>. En la página de prueba, ?local=<id> usa un vídeo de data/videos/.
+    const local = location.hostname !== "www.youtube.com" && url.searchParams.get("local");
+    const nextSource = local ? "local" : "youtube";
+    const nextId = url.pathname === "/watch" && (local || url.searchParams.get("v"));
     const nextVideo = document.querySelector("#movie_player video.html5-main-video, #movie_player video") ||
                       document.querySelector("video");
-    if (video === nextVideo && id === nextId) return;
+    if (video === nextVideo && id === nextId && source === nextSource) return;
     if (player) detach();
-    if (!/^[\w-]{11}$/.test(nextId || "") || !nextVideo) return;
+    const valid = nextSource === "local" ? /^[\w.-]{1,64}$/.test(nextId) && !nextId.includes("..")
+                                         : /^[\w-]{11}$/.test(nextId || "");
+    if (!valid || !nextVideo) return;
     id = nextId;
+    source = nextSource;
     video = nextVideo;
     document.documentElement.append(host);
     live.textContent = "";
     player = new DescriptionPlayer(video, audio, caption, settings, announce);
     events = new AbortController();
     const on = (name, fn) => video.addEventListener(name, fn, { signal: events.signal });
-    on("seeking", () => player.finish(false, false));
+    on("seeking", () => {
+      player.finish(false, false);
+      player.rewind();
+    });
     on("seeked", () => sendPosition("seek"));
     on("play", () => {
       if (player.active?.pause) player.finish(false, false);

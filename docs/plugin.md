@@ -5,10 +5,12 @@ La extensión reproduce la audiodescripción en catalán durante un vídeo de Yo
 ## Primera reproducción con el simulador
 
 1. Desde la raíz del repositorio, instala las dependencias del simulador en un entorno Python 3.13 con `python -m pip install -r extension/mock/requirements.txt`.
-2. En una terminal, ejecuta `python extension/mock/mock_server.py`. En otra, ejecuta `python extension/mock/mock_server.py --page`. Mantén ambas abiertas. El servidor escucha en el puerto 8000 y la página en el 8765. [Comprobar el servidor](http://localhost:8000/health).
+2. En una terminal, ejecuta `python extension/mock/mock_server.py`. En otra, ejecuta `python extension/mock/mock_server.py --page`. Mantén ambas abiertas. El servidor escucha en el puerto 8000 y la página en el 8766. [Comprobar el servidor](http://localhost:8000/health).
 3. En Chrome 116 o posterior, abre `chrome://extensions`, activa **Modo de desarrollador**, pulsa **Cargar descomprimida** y selecciona la carpeta `extension` que contiene `manifest.json`.
-4. Abre la [página de prueba](http://localhost:8765/watch?v=TESTVIDEO01) después de cargar la extensión. La audiodescripción está activada inicialmente. Enfoca el vídeo y pulsa Espacio para reproducirlo. El primer tono empieza en el segundo 2 y los siguientes en los segundos 8, 14, 20 y 26. Con la salida «Lector de pantalla», escucharás el texto a través de tu lector.
+4. Abre la [página de prueba](http://localhost:8766/watch?v=TESTVIDEO01) después de cargar la extensión. La audiodescripción está activada inicialmente. Enfoca el vídeo y pulsa Espacio para reproducirlo. El primer tono empieza en el segundo 2 y los siguientes en los segundos 8, 14, 20 y 26. Con la salida «Lector de pantalla», escucharás el texto a través de tu lector.
 5. Pulsa **Alt+Mayús+S** para consultar el modo y los segundos preparados. Usa el botón **Simula un anunci** de la página para ensayar una interrupción publicitaria.
+
+Con el backend real en el puerto 8000, `http://localhost:8766/watch?local=<id>` reproduce `data/videos/<id>.mp4` y la extensión pide la audiodescripción de ese vídeo local (`source: "local"`). Al saltar hacia atrás, las descripciones que empiezan en la nueva posición o después vuelven a sonar.
 
 Para probar en YouTube, abre directamente una URL `https://www.youtube.com/watch?v=…`. El cliente se conecta con el identificador de esa URL. Los cambios de vídeo dentro de esa pestaña abren una sesión nueva. Si llegas desde la portada de YouTube en una pestaña recién abierta, recarga la página de reproducción para inyectar la extensión.
 
@@ -35,7 +37,7 @@ Abre **Descriu** desde el menú de extensiones. Usa Tab y Mayús+Tab para recorr
 
 ## Pruebas automáticas
 
-Con Node 20 o posterior y los puertos 8000 y 8765 libres, ejecuta desde la raíz:
+Con Node 20 o posterior y los puertos 8000 y 8766 libres, ejecuta desde la raíz:
 
 ```sh
 cd extension

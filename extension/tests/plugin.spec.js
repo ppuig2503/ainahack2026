@@ -71,9 +71,10 @@ test.describe("Duplicados", () => {
       expect(event.t - t).toBeGreaterThanOrEqual(0);
       expect(event.t - t).toBeLessThan(0.3);
     }
+    // Al retroceder, el segmento vuelve a sonar una sola vez aunque llegara duplicado.
     await seek(page, 1.8);
     await page.waitForFunction(() => document.querySelector("video").currentTime > 3);
-    expect(await starts(page)).toHaveLength(5);
+    expect(await starts(page)).toHaveLength(6);
   });
 });
 
@@ -130,8 +131,7 @@ test.describe("Reconexión", () => {
     const hello = mock().filter(r => r.message.type === "hello")[1].message;
     expect(hello.position).toBeGreaterThan(2);
     expect(hello.playing).toBe(true);
-    await seek(page, 1.8);
-    await page.waitForFunction(() => document.querySelector("video").currentTime > 3);
+    await page.waitForFunction(() => document.querySelector("video").currentTime > 4.5);
     expect(await starts(page)).toHaveLength(1);
   });
 });
@@ -157,9 +157,11 @@ test.describe("Retraso", () => {
     await seek(page, 3.1);
     await play(page);
     await waitReady(page);
-    await seek(page, 1.8);
-    await page.waitForFunction(() => document.querySelector("video").currentTime > 3);
+    await page.waitForTimeout(1000);
     expect(await starts(page)).toHaveLength(0);
+    // Bloque C: al volver atrás, el segmento que llegó tarde sí suena.
+    await seek(page, 1.8);
+    await expect.poll(async () => (await starts(page)).length).toBe(1);
   });
 });
 

@@ -187,4 +187,4 @@ if __name__ == "__main__":
     parser.add_argument("--port", type=int)
     args = parser.parse_args()
     uvicorn.run(page if args.page else create_app(args), host="127.0.0.1",
-                port=args.port if args.port is not None else (8765 if args.page else 8000))
+                port=args.port if args.port is not None else (8766 if args.page else 8000))
