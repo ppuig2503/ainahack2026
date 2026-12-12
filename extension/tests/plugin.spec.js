@@ -168,7 +168,8 @@ test.describe("Retraso", () => {
 test.describe("Espera", () => {
   test.use({ flags: ["--delay", "3"] });
   test("C · sin descripciones preparadas el vídeo se pausa y continúa solo al llegar", async ({ page }) => {
-    await play(page);
+    // play() puede quedar pendiente hasta que termine la espera; no bloqueamos la comprobación.
+    await page.locator("video").evaluate(v => { void v.play().catch(() => {}); });
     await expect(live(page)).toHaveText("Esperant les descripcions. El vídeo continuarà sol.");
     const t = await page.locator("video").evaluate(v => v.currentTime);
     expect(await page.locator("video").evaluate(v => v.paused)).toBe(true);

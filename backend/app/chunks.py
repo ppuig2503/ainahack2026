@@ -271,7 +271,11 @@ def load_chunk(prep: Prepared, n: int, params: dict[str, Any], cache_dir: Path |
 
 def _short_error(exc: BaseException) -> str:
     """Clase y mensaje de la excepción, sin rutas absolutas y acotado."""
-    msg = re.sub(r"(?:/[^\s:'\"]+)+", lambda m: m.group(0).rsplit("/", 1)[-1], str(exc))
+    msg = str(exc)
+    # Las rutas pueden contener espacios, unidades de Windows o rutas UNC. Si aparece
+    # una ruta absoluta, ocultamos el mensaje completo para no filtrar fragmentos.
+    if re.search(r"(?:[A-Za-z]:[\\/]|\\\\|/)", msg):
+        msg = "Error durant el processament"
     return f"{type(exc).__name__}: {msg}"[:300]
 
 

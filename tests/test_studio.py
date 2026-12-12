@@ -174,7 +174,7 @@ def test_upload_webm_is_converted_to_mp4(env, tmp_path):
 
 
 def test_upload_without_declared_length_is_refused(env):
-    res = env.post("/studio/upload", content=b"abc", headers={"content-type": "multipart/form-data; boundary=x",
+    res = env.post("/studio/upload", content=iter([b"abc"]), headers={"content-type": "multipart/form-data; boundary=x",
                                                                 "transfer-encoding": "chunked"})
     assert res.status_code in (411, 422)
 

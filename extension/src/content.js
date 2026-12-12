@@ -109,13 +109,14 @@
           ranges = m.ready_ranges;
           if (m.state === "complete") complete = true;
           reportStatus(m.message);
-          announce(m.message, true);
+          // Mantén l'avís d'espera fins que el vídeo pugui continuar.
+          if (!waiting) announce(m.message, true);
           buffer();
           break;
         case "complete":
           complete = true;
           reportStatus(label("ready"));
-          announce(label("ready"), true);
+          if (live.textContent !== label("resuming")) announce(label("ready"), true);
           buffer();
           break;
         case "reconnecting":

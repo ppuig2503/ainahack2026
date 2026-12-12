@@ -17,6 +17,15 @@ ROOT = Path(__file__).resolve().parents[1]
 CLIPS = ["merli.mp4", "plats_bruts.mp4", "merli.mp4"]
 
 
+@pytest.mark.parametrize("path", ["/home/user/My Video/clip.mp4", r"C:\Users\Jane Doe\clip.mp4",
+                                  r"\\server\share\My Video\clip.mp4"])
+def test_short_error_hides_absolute_paths(path):
+    message = chunks._short_error(RuntimeError(f"failed at {path}"))
+    assert message.startswith("RuntimeError:")
+    assert path not in message
+    assert "Jane Doe" not in message and "My Video" not in message
+
+
 @pytest.fixture(scope="session")
 def long_video(tmp_path_factory):
     """Vídeo de más de 2 minutos (concatena tres clips de demo); vive fuera del repo."""

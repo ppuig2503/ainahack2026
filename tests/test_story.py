@@ -225,7 +225,7 @@ FORBIDDEN = re.compile(r"christmas|nadal|\btree\b|candle|espelm|tracksuit|xandal
 
 
 def _strings(path: Path):
-    tree = ast.parse(path.read_text())
+    tree = ast.parse(path.read_text(encoding="utf-8"))
     docs = {id(n.body[0].value) for n in ast.walk(tree)
             if isinstance(n, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
             and n.body and isinstance(n.body[0], ast.Expr) and isinstance(getattr(n.body[0], "value", None), ast.Constant)}
@@ -260,7 +260,7 @@ def test_scorer_parses_verdicts_and_opening_only():
     assert [sc.parse_verdict(x) for x in ["SÍ", " Sí.", "si, clar", "yes", "NO", "No.", "", "Potser"]] == \
         [True, True, True, True, False, False, False, False]
     manifest = {"segments": [{"start": 0.0, "text": {"ca": "Un dinar."}}, {"start": 20.0, "text": {"ca": "Surten."}}]}
-    gold = json.loads((ROOT / "docs/gold/plats_bruts.json").read_text())
+    gold = json.loads((ROOT / "docs/gold/plats_bruts.json").read_text(encoding="utf-8"))
     assert len(gold["items"]) == 3
     asked = []
 

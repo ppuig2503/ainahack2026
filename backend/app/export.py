@@ -28,6 +28,7 @@ log = logging.getLogger("descriu.export")
 KINDS = ("mp4", "vtt", "audio", "json")
 AUDIO_FORMATS = ("wav", "mp3")
 EXPORT_VERSION = 1
+EXPORT_TEXT_VERSION = 2  # Los ficheros de texto se escriben siempre en UTF-8 y con saltos LF.
 FFMPEG_TIMEOUT = 1800  # s
 RAMP = 0.2  # s de rampa del volumen al entrar y salir de una AD atenuada
 FREEZE_MIN = 0.05  # s: una pausa nunca congela menos que esto
@@ -236,7 +237,8 @@ def export_key(project: Project, segments: list[EditSegment], video: Path, kind:
     for s in sorted(segments, key=lambda x: x.start):
         wav = studio.audio_file(project.video_id, s.audio_url)
         parts.append([s.start, s.end, s.mode, s.text["ca"], s.audio_url, wav.stat().st_size, wav.stat().st_mtime_ns])
-    blob = json.dumps([EXPORT_VERSION, kind, fmt, project.duration, st.st_size, st.st_mtime_ns, parts])
+    version = EXPORT_TEXT_VERSION if kind in ("vtt", "json") else EXPORT_VERSION
+    blob = json.dumps([version, kind, fmt, project.duration, st.st_size, st.st_mtime_ns, parts])
     return hashlib.sha256(blob.encode()).hexdigest()[:16]
 
 
@@ -282,9 +284,9 @@ def run_export(video_id: str, kind: str, fmt: str = "wav") -> ExportInfo:
         tmp.unlink(missing_ok=True)
         try:
             if kind == "vtt":
-                tmp.write_text(vtt_text(manifest.segments))
+                tmp.write_text(vtt_text(manifest.segments), encoding="utf-8", newline="\n")
             elif kind == "json":
-                tmp.write_text(json_text(project, manifest.segments))
+                tmp.write_text(json_text(project, manifest.segments), encoding="utf-8", newline="\n")
             elif kind == "audio":
                 _run(audio_track_cmd(_items(project, manifest.segments), project.duration, fmt, tmp))
             else:
