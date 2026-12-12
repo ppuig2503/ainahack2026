@@ -193,7 +193,7 @@
     document.documentElement.append(host);
     live.textContent = "";
     player = new DescriptionPlayer(video, audio, caption, settings, announce);
-    player.hold = () => prompting;
+    player.beforePlay = cutPrompt;
     events = new AbortController();
     const on = (name, fn) => video.addEventListener(name, fn, { signal: events.signal });
     on("seeking", () => {
@@ -269,10 +269,22 @@
     return true;
   }
 
-  // Confirmación hablada (Matxa): volumen fijo, independiente del vídeo; la descripción espera a que acabe.
+  // Confirmación hablada (Matxa): volumen fijo, independiente del vídeo.
   let prompting = false, promptCount = 0;
   const promptAudio = new Audio();
   promptAudio.onended = promptAudio.onerror = () => { prompting = false; };
+  // Una descripción a tiempo manda: la confirmación se corta con un fundido de ~50 ms.
+  function cutPrompt() {
+    if (!prompting) return;
+    prompting = false;
+    const fading = promptAudio;
+    const step = fading.volume / 5;
+    const timer = setInterval(() => {
+      fading.volume = Math.max(0, fading.volume - step);
+      if (fading.volume <= 0.001 || fading.paused) { clearInterval(timer); fading.pause(); }
+    }, 10);
+    document.documentElement.dataset.descriuPromptCut = String(Number(document.documentElement.dataset.descriuPromptCut || 0) + 1);
+  }
   function playPrompt(name, volume) {
     if (!/^\w+$/.test(name)) return Promise.resolve(false);
     player?.finish(true, false);

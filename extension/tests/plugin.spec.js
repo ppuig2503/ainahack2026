@@ -287,6 +287,20 @@ test("A3 · la confirmación suena con los ficheros de Matxa de la extensión, n
   expect(await count()).toBeGreaterThan(first);
 });
 
+test("A3 · una descripción a tiempo corta la confirmación en curso", async ({ page }) => {
+  await waitReady(page);
+  await page.keyboard.press("Alt+Shift+D");
+  await expect.poll(() => page.evaluate(() => document.documentElement.dataset.descriuPrompt)).toBe("off");
+  await page.keyboard.press("Alt+Shift+D");
+  await expect.poll(() => page.evaluate(() => document.documentElement.dataset.descriuPrompt)).toBe("on");
+  await seek(page, 1.8);
+  await play(page);
+  await expect.poll(async () => (await starts(page)).length).toBeGreaterThan(0);
+  const event = (await starts(page))[0];
+  expect(event.t - 2).toBeLessThan(0.3);
+  expect(Number(await page.evaluate(() => document.documentElement.dataset.descriuPromptCut))).toBeGreaterThanOrEqual(1);
+});
+
 test("A3 · el manifiesto declara la orden toggle, los audios accesibles y los permisos", async ({ browserSession }) => {
   const manifest = await browserSession.worker.evaluate(() => chrome.runtime.getManifest());
   expect(manifest.commands.toggle.suggested_key.default).toBe("Alt+Shift+D");
