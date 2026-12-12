@@ -28,22 +28,24 @@ from typing import Any, Callable
 from .. import cache
 from ..clients.aina import MissingAinaKeyError
 from ..clients.gemini import MissingGeminiKeyError
-from ..config import (MIN_GAP_SECONDS, OPENING_MAX_WORDS, PAUSE_MAX_WORDS,
+from ..config import (DIALOGUE_CONTEXT, MIN_GAP_SECONDS, OPENING_MAX_WORDS, PAUSE_MAX_WORDS,
                       PAUSE_MIN_INTERVAL_SECONDS, settings)
 from ..schemas import Manifest, Segment
 from . import stubs
 from .decide import HIGH_IMPORTANCE, MAX_IMPORTANCE, Decision, PrevDescription
-from .gaps import Gap, find_gaps
+from .dialogue import (DialogueLine, dialogue_regions, lines_in_window, regions_for,
+                       transcribe_cached, transcribe_region)
+from .gaps import Gap, detect_speech, find_gaps
 from .ingest import ingest
 from .lookback import add_lookback
 from .memory import VideoMemory, merge_cast, places_differ, remember_seen, same_text
 from .opening import add_opening, opening_decision
 from .vision import VisionResult
-from .write import budget_words
+from .write import LITERAL_PREFIX, budget_words, rewrite_strict
 
 log = logging.getLogger("descriu.pipeline")
 
-PIPELINE_VERSION = 4  # 4: escenas por lugar + memoria de personajes
+PIPELINE_VERSION = 5  # 5: diálogo con tiempos + fact check
 ATTEMPTS = 3
 FIT_EPSILON = 1e-6  # s; tolerancia al comparar duración de audio y hueco
 BACKOFF = 0.5  # s; se duplica en cada reintento (0,5 / 1 / 2)
@@ -64,6 +66,11 @@ class Steps:
     places_differ: Callable[[str, str], bool] | None = None
     # reparto nuevo a partir del actual y de personas nuevas (None: el reparto no cambia)
     merge_cast: Callable[[list[str], list[str]], list[str]] | None = None
+    # Whisper de un tramo (audio, inicio, fin) -> texto (None: sin diálogo con tiempos)
+    transcribe_region: Callable[[Path, float, float], str] | None = None
+    # ¿la frase solo dice cosas de la descripción? (None: sin verificación) y reescritura estricta
+    factcheck: Callable[[VisionResult, str, list[str]], bool] | None = None
+    rewrite: Callable[[VisionResult, Decision, int, str], str] | None = None
 
 
 def _real_vision(video: Path, gap: Gap, context: str, frames_dir: Path) -> VisionResult:
@@ -100,15 +107,21 @@ def default_steps(offline: bool = False) -> Steps:
     else:
         vision = _stub_vision
         stubbed.append("vision")
+    dialogue = DIALOGUE_CONTEXT and settings.has_aina_key and not offline
     if settings.has_aina_key and not offline:
         from .decide import decide
         from ..clients.aina import transcribe
+        if dialogue:
+            transcribe = None  # el diálogo por tramos sustituye a la transcripción entera
     else:
         decide, transcribe = stubs.decide_stub, None
         stubbed += ["decide", "transcribe"]
     real_memory = not offline and settings.has_aina_key
+    from .factcheck import is_grounded
     return Steps(vision, decide, write, speak, transcribe, sorted(stubbed),
-                 places_differ if real_memory else None, merge_cast if real_memory else None)
+                 places_differ if real_memory else None, merge_cast if real_memory else None,
+                 transcribe_region if dialogue else None,
+                 is_grounded if real_memory else None, rewrite_strict if real_memory else None)
 
 
 async def _call(name: str, fn: Callable, *args, timing: dict[str, float] | None = None) -> Any:
@@ -185,7 +198,8 @@ async def _run(video_path: Path, min_gap: float, steps: Steps,
     gaps = add_lookback(add_opening(list(gaps), ing), ing.shots)
     log.info("%s: %d huecos con apertura (min_gap=%.1f s)", ing.video_id, len(gaps), min_gap)
 
-    results, per_gap = await process_gaps(ing, gaps, steps, context, cache_dir=cache_dir)
+    speech = await _speech(ing, steps, totals)
+    results, per_gap = await process_gaps(ing, gaps, steps, context, cache_dir=cache_dir, speech=speech)
     segments = _build_segments(results, ing.video_id, ing.duration, out_dir)
     manifest = Manifest(video_id=ing.video_id, duration=ing.duration, segments=segments)
 
@@ -199,10 +213,39 @@ async def _run(video_path: Path, min_gap: float, steps: Steps,
     return manifest, timings
 
 
+async def _speech(ing: Any, steps: Steps, totals: dict[str, float]) -> list[tuple[float, float]] | None:
+    """Tramos de voz (memoizados tras `find_gaps`); None si no hay diálogo con tiempos."""
+    if steps.transcribe_region is None:
+        return None
+    try:
+        return await _call("gaps", detect_speech, ing.audio_path, timing=totals)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("speech falló, se sigue sin diálogo: %s", exc)
+        return None
+
+
+async def _load_dialogue(ing: Any, gaps: list[Gap], steps: Steps, speech: list[tuple[float, float]] | None,
+                         sem: asyncio.Semaphore, out_dir: Path) -> list[DialogueLine]:
+    """Transcribe (en paralelo, con caché) solo los tramos que miran las ventanas de estos huecos."""
+    if speech is None or steps.transcribe_region is None:
+        return []
+    todo = regions_for(dialogue_regions(speech), gaps)
+
+    async def one(region: tuple[float, float]) -> DialogueLine | None:
+        async with sem:
+            return await asyncio.to_thread(transcribe_cached, steps.transcribe_region, ing.audio_path,
+                                           out_dir, region)
+
+    lines = [ln for ln in await asyncio.gather(*(one(r) for r in todo)) if ln]
+    log.info("dialogue: %d/%d tramos con texto", len(lines), len(todo))
+    return lines
+
+
 async def process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = "", *,
                        prev: PrevDescription | None = None, sem: asyncio.Semaphore | None = None,
                        cache_dir: Path | None = None, last_pause_end: float | None = None,
                        memory: VideoMemory | None = None,
+                       speech: list[tuple[float, float]] | None = None,
                        ) -> tuple[list[tuple[Gap, str, Any, Decision]], list[dict[str, Any]]]:
     """Visión (paralelo) -> decisión (serie, encadenando `prev`) -> redacción + voz (paralelo).
 
@@ -225,11 +268,15 @@ async def process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = "
     sem = sem or asyncio.Semaphore(settings.max_concurrency)
     per_gap: list[dict[str, Any]] = [{"start": g.start, "end": g.end} for g in gaps]
     fallback = [False] * len(gaps)
+    lines = await _load_dialogue(ing, gaps, steps, speech, sem, out_dir)
+    dialogue_on = speech is not None and steps.transcribe_region is not None
+    texts = [lines_in_window(lines, g.look_from if g.look_from is not None else g.start, g.end)
+             if dialogue_on else context for g in gaps]
 
     async def see(i: int, gap: Gap) -> VisionResult:
         async with sem:
             try:
-                return await _call("vision", steps.vision, ing.video_path, gap, context,
+                return await _call("vision", steps.vision, ing.video_path, gap, texts[i],
                                    out_dir / "frames", timing=per_gap[i])
             except Exception as exc:  # noqa: BLE001
                 log.warning("vision falló en hueco %d (%.2f s): %s; se usa el stub", i, gap.start, exc)
@@ -240,8 +287,9 @@ async def process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = "
 
     decisions: list[Decision] = []
     for i, gap in enumerate(gaps):  # en serie: `prev` es la última descripción realmente decidida
-        dec = await _decide(steps, gap, visions[i], context, prev, per_gap[i], fallback, i)
+        dec = await _decide(steps, gap, visions[i], texts[i], prev, per_gap[i], fallback, i)
         dec = await _track_memory(steps, memory, visions[i], dec, per_gap[i], i)
+        dec = dec.model_copy(update={"dialogue": texts[i] if dialogue_on else ""})
         decisions.append(dec)
         if dec.describe:
             prev = PrevDescription(text=visions[i].description, end=gap.end)
@@ -328,6 +376,40 @@ class _Draft:
     fits: bool
 
 
+async def _grounded(steps: Steps, vis: VisionResult, text: str, dec: Decision,
+                    timing: dict[str, float]) -> bool:
+    """Veredicto del fact check; si CatDecide falla se da por buena la frase."""
+    try:
+        return await _call("decide", steps.factcheck, vis, text, list(dec.cast), timing=timing)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("factcheck falló (%s): se mantiene la frase", exc)
+        return True
+
+
+async def _checked_write(steps: Steps, vis: VisionResult, dec: Decision, budget: int,
+                         timing: dict[str, float], where: str) -> str:
+    """Redacta y verifica; si no es fiel reescribe una vez y, si sigue fallando, devuelve ''."""
+    text = await _call("write", steps.write, vis, dec, budget, timing=timing)
+    if (steps.factcheck is None or dec.opening or not text.strip()
+            or text.startswith(LITERAL_PREFIX)):
+        return text
+    if await _grounded(steps, vis, text, dec, timing):
+        log.info("factcheck %s: ok: %s", where, text)
+        return text
+    log.info("factcheck %s: NO fiel (%s); se reescribe", where, text)
+    rewrite = steps.rewrite or rewrite_strict
+    try:
+        again = await _call("write", rewrite, vis, dec, budget, text, timing=timing)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("factcheck %s: la reescritura falló (%s): se descarta", where, exc)
+        return ""
+    if again.strip() and await _grounded(steps, vis, again, dec, timing):
+        log.info("factcheck %s: reescritura ok: %s", where, again)
+        return again
+    log.info("factcheck %s: la reescritura tampoco es fiel: se descarta", where)
+    return ""
+
+
 def _fit_seconds(gap: Gap, dec: Decision) -> float | None:
     """Límite que se pasa a `speak`: el hueco, salvo en una apertura demasiado corta para intentarlo."""
     if dec.opening and gap.duration < MIN_GAP_SECONDS:
@@ -340,9 +422,9 @@ async def _write_speak(steps: Steps, gap: Gap, vis: VisionResult, dec: Decision,
     """Redacta y locuta pensando en el hueco (duck); el texto locutado puede venir acortado."""
     budget = OPENING_MAX_WORDS if dec.opening else budget_words(gap, "duck")
     try:
-        text = await _call("write", steps.write, vis, dec, budget, timing=timing)
+        text = await _checked_write(steps, vis, dec, budget, timing, f"hueco {i}")
         if not text.strip():
-            log.info("write devolvió texto vacío en hueco %d: se omite", i)
+            log.info("write devolvió texto vacío (o descartado) en hueco %d: se omite", i)
             return None
         audio = await _call("speak", steps.speak, text, _fit_seconds(gap, dec), timing=timing)
     except Exception as exc:  # noqa: BLE001
@@ -365,7 +447,9 @@ async def _pause_audio(steps: Steps, d: _Draft, sem: asyncio.Semaphore, timing: 
     text = d.written
     async with sem:
         if not d.dec.opening:
-            text = await _call("write", steps.write, d.vis, d.dec, PAUSE_MAX_WORDS, timing=timing)
+            text = await _checked_write(steps, d.vis, d.dec, PAUSE_MAX_WORDS, timing, "pausa")
+            if not text.strip():
+                raise ValueError("frase descartada por el fact check")
         return await _call("speak", steps.speak, text, None, timing=timing)
 
 

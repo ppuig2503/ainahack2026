@@ -134,8 +134,8 @@ def build_prompt(has_prev_shot: bool, context: str = "", opening: bool = False,
         )
     if context.strip():
         lines.append(
-            "Do not repeat information already present in this dialogue context:\n"
-            + context.strip()
+            "Dialogue heard during this window, for context only: do not describe people"
+            " talking and do not repeat what the dialogue says:\n" + context.strip()
         )
     lines.append(
         'Also fill "place": a short English phrase for where the current shot takes place'

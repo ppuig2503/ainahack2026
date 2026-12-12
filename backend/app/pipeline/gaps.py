@@ -84,26 +84,28 @@ def _read_wav(wav_path: Path):
     return torch.from_numpy(data.mean(axis=1))
 
 
+@lru_cache(maxsize=8)
+def _detect_cached(path: str, size: int, mtime: float, threshold: float, pad_ms: int,
+                   min_silence_ms: int) -> tuple[tuple[float, float], ...]:
+    from silero_vad import get_speech_timestamps
+
+    audio = _read_wav(Path(path))
+    stamps = get_speech_timestamps(
+        audio, _model(), threshold=threshold, sampling_rate=SAMPLE_RATE,
+        speech_pad_ms=pad_ms, min_silence_duration_ms=min_silence_ms, return_seconds=True)
+    return tuple((float(s["start"]), float(s["end"])) for s in stamps)
+
+
 def detect_speech(
     wav_path: str | Path,
     threshold: float = VAD_THRESHOLD,
     speech_pad_ms: int = SPEECH_PAD_MS,
     min_silence_ms: int = MIN_SILENCE_MS,
 ) -> list[tuple[float, float]]:
-    """Tramos con voz [(start, end), ...] en segundos, ordenados."""
-    from silero_vad import get_speech_timestamps
-
-    audio = _read_wav(Path(wav_path))
-    stamps = get_speech_timestamps(
-        audio,
-        _model(),
-        threshold=threshold,
-        sampling_rate=SAMPLE_RATE,
-        speech_pad_ms=speech_pad_ms,
-        min_silence_duration_ms=min_silence_ms,
-        return_seconds=True,
-    )
-    return [(float(s["start"]), float(s["end"])) for s in stamps]
+    """Tramos con voz [(start, end), ...] en segundos, ordenados (memoizado por fichero y parámetros)."""
+    st = Path(wav_path).stat()
+    return list(_detect_cached(str(wav_path), st.st_size, st.st_mtime, threshold, speech_pad_ms,
+                               min_silence_ms))
 
 
 def _main_shot(start: float, end: float, shots: list[Shot]) -> int:

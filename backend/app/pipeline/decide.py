@@ -50,14 +50,15 @@ class Decision(BaseModel):
     opening: bool = False  # la descripción inicial se redacta con otro prompt
     new_scene: bool = False  # cambio de lugar: la frase empieza por el lugar
     cast: list[str] = []  # etiquetas de personajes ya presentados (memoria del vídeo)
+    dialogue: str = ""  # diálogo de la ventana del hueco (para no repetirlo)
 
 
 QUESTIONS: dict[str, DecideQuestion] = {
     "aporta": {
         "type": "noul",
         "instructions": (
-            "Segons l'estat, la descripció aporta informació visual que no és "
-            "ni en el que se sent (diàleg) ni en la descripció anterior?"
+            "Segons l'estat, la descripció aporta informació visual que el diàleg "
+            "no diu ja i que no és a la descripció anterior?"
         ),
     },
     "importancia": {

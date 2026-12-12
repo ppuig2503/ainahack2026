@@ -74,6 +74,15 @@ GRID_DEDUPE_SECONDS: float = 0.4
 CAST_MAX: int = 6
 SEEN_PEOPLE_MAX: int = 30
 CAST_MAX_TOKENS: int = 160
+# Diálogo con tiempos: Whisper por tramo de voz (perezoso, solo donde miran las ventanas).
+DIALOGUE_CONTEXT: bool = True
+DIALOGUE_MERGE_SECONDS: float = 0.5  # tramos de voz más cerca que esto se unen
+DIALOGUE_MAX_REGION_SECONDS: float = 25.0  # tramos más largos se parten
+DIALOGUE_MIN_REGION_SECONDS: float = 0.3  # tramos más cortos no se transcriben
+DIALOGUE_PRELOOK_SECONDS: float = 5.0  # el diálogo se mira esto antes de look_from
+DIALOGUE_MAX_WORDS: int = 60  # palabras de diálogo que se pasan a cada hueco (las últimas)
+# Verificación de la frase escrita contra la descripción visual (CatDecide sí/no).
+FACTCHECK_MIN_CONFIDENCE: float = 0.7
 # Pausa solo si el audio no cabe en el hueco, la importancia es máxima y no ha habido otra
 # pausa en los últimos PAUSE_MIN_INTERVAL_SECONDS (segundos de vídeo).
 PAUSE_MIN_INTERVAL_SECONDS: float = 45.0

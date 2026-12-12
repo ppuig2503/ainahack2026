@@ -34,6 +34,7 @@ TEXT_KEYWORDS = ("text", "title", "titles", "words", "letters", "lettering",
                  "credits", "caption", "captions", "writing", "logo")
 TEXT_MENTION = re.compile(r"\b(?:" + "|".join(TEXT_KEYWORDS) + r")\b", re.IGNORECASE)
 
+LITERAL_PREFIX = "Apareix el text:"
 QUOTE_CHARS = " \t\"'«»“”‘’"
 
 SYSTEM_PROMPT = (
@@ -145,6 +146,12 @@ def _cast_line(decision: Decision) -> str:
     return CAST_RULE.format(cast="; ".join(f"«{c}»" for c in decision.cast)) + "\n"
 
 
+def _dialogue_line(decision: Decision) -> str:
+    if not decision.dialogue:
+        return ""
+    return f"Diàleg que se sent ara: «{decision.dialogue}». No repeteixis el que es diu.\n"
+
+
 def _people_lines(vision: VisionResult) -> str:
     if not vision.people:
         return ""
@@ -164,7 +171,7 @@ def build_prompt(vision: VisionResult, decision: Decision,
     """Mensajes para ALIA (el texto en pantalla literal no pasa por aquí)."""
     target = max(1, budget_words - WRITE_WORD_MARGIN)
     user = (
-        f"{_cast_line(decision)}"
+        f"{_cast_line(decision)}{_dialogue_line(decision)}"
         f"Descripció de l'escena (en anglès): {vision.description}\n"
         f"{_people_lines(vision)}{_scene_line(vision, decision)}"
         f"Escriu l'audiodescripció en català amb unes {target} paraules; "
@@ -319,7 +326,7 @@ def _write_opening(vision: VisionResult, decision: Decision, budget_words: int) 
     """Apertura: lugar + personas (+ texto en pantalla literal si cabe; si no, solo el texto)."""
     literal = ""
     if vision.on_screen_text.strip():
-        literal = clean("Apareix el text: " + " ".join(vision.on_screen_text.split()))
+        literal = clean(LITERAL_PREFIX + " " + " ".join(vision.on_screen_text.split()))
         budget_words -= count_words(literal)
         if budget_words < OPENING_MIN_SCENE_WORDS:
             return literal
@@ -345,7 +352,7 @@ def write(vision: VisionResult, decision: Decision, budget_words: int) -> str:
     if vision.on_screen_text.strip() and (
             decision.tipo == "text" or _describes_text(vision.description)):
         normalized = " ".join(vision.on_screen_text.split())
-        return clean(f"Apareix el text: {normalized}")
+        return clean(f"{LITERAL_PREFIX} {normalized}")
     if mentions_text_without_content(vision):
         log.info("write: la descripción menciona texto sin contenido legible; se omite")
         return ""
@@ -358,4 +365,21 @@ def write(vision: VisionResult, decision: Decision, budget_words: int) -> str:
         text = shorten(text, budget_words)
     if count_words(text) > budget_words:
         text = first_sentences_within(text, budget_words) or text
+    return apply_cast_labels(text, decision.cast)
+
+
+STRICT_REWRITE = (
+    "Aquesta frase conté coses que NO són a la descripció. Reescriu-la fent servir "
+    "EXCLUSIVAMENT fets literals de la descripció; si dubtes d'un detall, ometeix-lo."
+)
+
+
+def rewrite_strict(vision: VisionResult, decision: Decision, budget_words: int, bad: str) -> str:
+    """Segunda redacción más estricta tras un fact check fallido."""
+    messages = build_prompt(vision, decision, budget_words)
+    messages[-1] = {**messages[-1], "content": f"{messages[-1]['content']}\n\n{STRICT_REWRITE}\n"
+                                              f"Frase rebutjada: {bad}"}
+    text = clean(aina.chat(messages, temperature=0.0, max_tokens=WRITE_MAX_TOKENS))
+    if count_words(text) > budget_words:
+        text = first_sentences_within(text, budget_words) or shorten(text, budget_words)
     return apply_cast_labels(text, decision.cast)
