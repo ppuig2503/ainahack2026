@@ -268,6 +268,13 @@ async def _load_dialogue(ing: Any, gaps: list[Gap], steps: Steps, speech: list[t
     return lines
 
 
+def adopt_story_cast(memory: VideoMemory, story: Any) -> None:
+    """El reparto global de la historia es el del vídeo desde el primer hueco (sin llamada por hueco)."""
+    cast = list(getattr(story, "cast", None) or [])
+    if cast:
+        memory.cast, memory.cast_fixed = cast, True
+
+
 def engine_mode(steps: Steps) -> str:
     """"events" si está configurado y hay paso de eventos; si no, "gaps" (un hueco, una visión)."""
     return "events" if config.ENGINE_MODE == "events" and steps.events is not None else "gaps"
@@ -314,6 +321,7 @@ async def process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = "
             from .story import get_story
             story = await get_story(ing, steps, speech, span, out_dir, sem)
         engine = EventEngine(ing, steps, gaps, span, story)
+    adopt_story_cast(memory, story)
     lines = await _load_dialogue(ing, gaps, steps, speech, sem, out_dir, span,
                                  engine.windows if engine else [])
     per_window: list[dict[str, Any]] = []
@@ -415,7 +423,7 @@ async def _update_cast(steps: Steps, memory: VideoMemory, vis: VisionResult,
                        timing: dict[str, float]) -> None:
     """Añade al reparto las personas nunca vistas (una llamada a ALIA solo si hay alguna)."""
     new = [p for p in vis.people if p not in memory.seen]
-    if not new or steps.merge_cast is None:
+    if memory.cast_fixed or not new or steps.merge_cast is None:
         return
     try:
         memory.cast = await _call("write", steps.merge_cast, list(memory.cast), new, timing=timing)

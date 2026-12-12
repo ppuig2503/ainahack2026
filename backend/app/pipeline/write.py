@@ -109,13 +109,47 @@ def _bare_to_indefinite(text: str, bare: re.Pattern, article: str) -> str:
     return bare.sub(repl, text)
 
 
+TAIL_WORD = re.compile(r"\s*(\w+['’]|\w+)")
+TAIL_CONNECTORS = frozenset({"i", "amb", "de", "d'", "d’", "del", "en", "la", "el", "l'", "l’", "les", "els"})
+
+
+def _consume_tail(tail: str, rest: list[str]) -> tuple[int, bool]:
+    """Caracteres de `tail` que ya dicen (en otra forma) el resto de la etiqueta («i l'abric vermell») y si lo
+    que sigue es un modificador propio del texto (preposición/«i») que no es de la etiqueta."""
+    tokens = (m.group(1).casefold() for m in TAIL_WORD.finditer(" ".join(rest)))
+    content = {w for w in tokens if w not in TAIL_CONNECTORS}
+    pos = used = 0
+    own_modifier = False
+    while (m := TAIL_WORD.match(tail, pos)):
+        word = m.group(1).casefold()
+        if word in TAIL_CONNECTORS:
+            own_modifier = own_modifier or pos == 0
+        elif word in content:
+            used = m.end()
+        else:
+            break
+        pos = m.end()
+    return used, own_modifier and used == 0
+
+
 def _complete_partial_label(text: str, label: str, hide) -> str:
-    """Completa una etiqueta escrita a medias («l'home calb» por «l'home calb amb camisa grisa»)."""
+    """Completa una etiqueta escrita a medias («l'home calb» por «l'home calb amb camisa grisa»).
+
+    Si tras el trozo ya viene el resto de la etiqueta con otra forma («... cavall l'abric vermell»), se
+    sustituye todo por la etiqueta (sin duplicar); si lo que viene es otro modificador propio («la dona de la
+    cua» frente a «la dona amb ulleres»), no se toca: sería otra persona.
+    """
     words = label.split()
     for k in range(len(words) - 1, 1, -1):
-        prefix = r"\s+".join(re.escape(w) for w in words[:k])
-        text = re.sub(rf"(?<!\w){prefix}(?!\w)", lambda m: hide(label if m.group(0)[:1].islower()
-                                                              else _capitalize_first(label)), text, flags=re.I)
+        prefix = re.compile(r"(?<!\w)" + r"\s+".join(re.escape(w) for w in words[:k]) + r"(?!\w)", re.I)
+        out, pos = [], 0
+        for m in prefix.finditer(text):
+            used, foreign = _consume_tail(text[m.end():], words[k:])
+            if foreign:
+                continue
+            out += [text[pos:m.start()], hide(label if m.group(0)[:1].islower() else _capitalize_first(label))]
+            pos = m.end() + used
+        text = "".join(out) + text[pos:] if out else text
     return text
 
 

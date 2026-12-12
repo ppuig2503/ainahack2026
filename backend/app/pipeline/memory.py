@@ -46,13 +46,14 @@ class VideoMemory:
     name_lines: list[float] = field(default_factory=list)  # inicio de líneas de diálogo ya procesadas
     name_misses: dict[str, int] = field(default_factory=dict)  # nombre -> respuestas «none»
     pending: list[dict[str, Any]] = field(default_factory=list)  # eventos sin decir (motor de eventos)
+    cast_fixed: bool = False  # el reparto viene de la pasada de historia: no se amplía por hueco
 
     def to_json(self) -> dict[str, Any]:
         return {"place": self.place, "cast": list(self.cast), "seen": list(self.seen),
                 "names": dict(self.names), "name_evidence": {k: dict(v) for k, v in self.name_evidence.items()},
                 "introduced": list(self.introduced), "name_lines": list(self.name_lines),
                 "name_misses": dict(self.name_misses),
-                "pending": [dict(e) for e in self.pending]}
+                "pending": [dict(e) for e in self.pending], "cast_fixed": self.cast_fixed}
 
     @classmethod
     def from_json(cls, data: dict[str, Any] | None) -> "VideoMemory":
@@ -61,7 +62,7 @@ class VideoMemory:
                    dict(data.get("names", {})),
                    {k: dict(v) for k, v in data.get("name_evidence", {}).items()},
                    list(data.get("introduced", [])), list(data.get("name_lines", [])), dict(data.get("name_misses", {})),
-                   [dict(e) for e in data.get("pending", [])])
+                   [dict(e) for e in data.get("pending", [])], bool(data.get("cast_fixed", False)))
 
     def copy(self) -> "VideoMemory":
         return VideoMemory.from_json(self.to_json())

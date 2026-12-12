@@ -332,3 +332,37 @@ def test_parse_story_reads_kind_and_defaults_unknown():
 def test_prompt_asks_for_outcomes_not_starts():
     p = st.build_story_prompt(BLOCK)
     assert "OUTCOMES" in p and "\"kind\"" in p
+
+
+# --- reparto global de la historia ---------------------------------------------------------
+
+def test_cast_labels_do_not_garble_compound_or_overlapping_labels():
+    from backend.app.pipeline.write import apply_cast_labels as apply
+    compound = "la dona de la cua de cavall i l'abric vermell"
+    assert apply("La dona de la cua de cavall l'abric vermell parla.", [compound]) == compound.capitalize() + " parla."
+    assert apply("La dona amb l'abric vermell camina.", [compound]) == compound.capitalize() + " camina."
+    assert apply("La dona de la cua de cavall camina.", ["la dona amb ulleres", compound]) == compound.capitalize() + " camina."
+    assert apply("L'home calb camina.", ["l'home calb amb camisa grisa"]) == "L'home calb amb camisa grisa camina."
+
+
+def test_story_cast_merges_blocks_without_repeats_and_roundtrips():
+    a = st.StoryBlock(0.0, 60.0, "s", cast=("la dona rossa", "l'home calb"))
+    b = st.StoryBlock(60.0, 120.0, "s", cast=("La dona rossa", "el nen petit"))
+    assert st.Story((a, b)).cast == ["la dona rossa", "l'home calb", "el nen petit"]
+    assert st.StoryBlock.from_dict(a.to_dict()) == a
+    assert st.parse_story(raw(cast=["la dona rossa", " "]), BLOCK).cast == ("la dona rossa",)
+
+
+def test_story_cast_becomes_video_memory_and_skips_merge_cast():
+    from backend.app.pipeline.memory import VideoMemory
+    mem = VideoMemory(cast=["old"])
+    orch.adopt_story_cast(mem, st.Story((st.StoryBlock(0.0, 60.0, "s", cast=("la dona rossa",)),)))
+    assert mem.cast == ["la dona rossa"] and mem.cast_fixed
+    assert VideoMemory.from_json(mem.to_json()).cast_fixed
+    calls = []
+    steps = orch.Steps(None, None, None, None, merge_cast=lambda *a: calls.append(a) or ["x"])
+    asyncio.run(orch._update_cast(steps, mem, VisionResult(description="d", people=["new person"]), {}))
+    assert not calls and mem.cast == ["la dona rossa"]
+    plain = VideoMemory()
+    orch.adopt_story_cast(plain, None)
+    assert plain.cast == [] and not plain.cast_fixed
