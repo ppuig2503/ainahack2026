@@ -126,6 +126,12 @@ KEY_DEDUPE_SECONDS: float = 3.0  # un evento de ventana a esta distancia de un m
 KEY_OPENING_SECONDS: float = 3.0  # un momento clave tan al principio ya lo cubre la apertura
 # Una pausa por momento clave solo exige este intervalo desde cualquier otra pausa (el normal es PAUSE_MIN_INTERVAL_SECONDS).
 PAUSE_KEY_INTERVAL_SECONDS: float = 20.0
+# Pausa de un momento clave sin hueco: primer corte de frase (silencio >= KEY_BREAK_MIN_SILENCE) dentro de
+# KEY_PAUSE_SEARCH_SECONDS tras t; si no hay, justo en t. Un momento clave caduca antes que un evento normal.
+KEY_BREAK_MIN_SILENCE: float = 0.25
+KEY_PAUSE_SEARCH_SECONDS: float = 6.0
+KEY_MAX_AGE_SECONDS: float = 10.0
+KEY_PAUSE_COMBINED_WORDS: int = 24  # presupuesto de una pausa que une dos momentos clave
 # Volumen del vídeo durante una descripción en modo "duck" (lo aplica el reproductor).
 DUCK_VOLUME: float = 0.25
 # Presupuesto de palabras en modo pausa (el vídeo está parado) y tokens máximos de T12.

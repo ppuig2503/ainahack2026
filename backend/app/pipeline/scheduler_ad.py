@@ -11,8 +11,8 @@ Lista 1: eventos visuales (`events.Event`). Lista 2: huecos (silencios) y, si ha
   final del siguiente tramo de voz (respetando el intervalo mínimo entre pausas);
 - los momentos clave (`Event.key`, de la pasada de historia) ganan a cualquier evento de ventana, no se
   descartan por un cambio de escena y no se unen con ningún otro evento (cada uno va solo en su hueco o pausa); si caducan sin hueco piden pausa
-  aunque haya otra a menos de PAUSE_MIN_INTERVAL_SECONDS, mientras no haya otra pausa en los últimos
-  PAUSE_KEY_INTERVAL_SECONDS (así una pausa normal no se come el momento clave);
+  en el primer corte de frase (silencio >= KEY_BREAK_MIN_SILENCE) a <= KEY_PAUSE_SEARCH_SECONDS de t o, si no
+  hay, justo en t, con presupuesto propio (una pausa clave cada PAUSE_KEY_INTERVAL_SECONDS; dos que chocan se unen);
 - los eventos que sobran caducan; los que aún pueden decirse en el trozo siguiente pasan a `pending`.
 
 No se llama a CatDecide aquí: el planificador solo propone; la decisión y el modo por encaje
@@ -25,7 +25,8 @@ import math
 from dataclasses import dataclass
 
 from ..config import (EVENT_COMBINE_MIN_IMPORTANCE, EVENT_COMBINE_MIN_WORDS, EVENT_LOW_SLOT_SECONDS,
-                      EVENT_MAX_AGE, EVENT_PENDING_MAX, PAUSE_KEY_INTERVAL_SECONDS, PAUSE_MAX_WORDS,
+                      EVENT_MAX_AGE, EVENT_PENDING_MAX, KEY_BREAK_MIN_SILENCE, KEY_MAX_AGE_SECONDS,
+                      KEY_PAUSE_SEARCH_SECONDS, PAUSE_KEY_INTERVAL_SECONDS, PAUSE_MAX_WORDS,
                       PAUSE_MIN_INTERVAL_SECONDS, WORDS_PER_SECOND)
 from .events import MAX_IMPORTANCE, Event
 
@@ -66,7 +67,8 @@ def slot_words(slot: Slot) -> int:
 def _eligible(e: Event, slot: Slot, cutoff: float) -> bool:
     if e.importance <= 0 or (e.t < cutoff - EPS and not e.key):
         return False
-    if e.t > slot.end + EPS or e.t < slot.start - EVENT_MAX_AGE - EPS:
+    max_age = KEY_MAX_AGE_SECONDS if e.key else EVENT_MAX_AGE
+    if e.t > slot.end + EPS or e.t < slot.start - max_age - EPS:
         return False
     return e.importance >= 2 or slot.duration >= EVENT_LOW_SLOT_SECONDS - EPS
 
@@ -124,22 +126,54 @@ def _pause_ok(at: float, interval: float, last_pause_end: float | None, chosen: 
     return all(abs(at - c) >= interval - EPS for c in chosen)
 
 
+def break_points(speech: list[tuple[float, float]], min_silence: float = KEY_BREAK_MIN_SILENCE) -> list[float]:
+    """Finales de tramo de voz seguidos de un silencio >= `min_silence` (cortes de frase) y el último final."""
+    regions = sorted(speech)
+    return [end for (_, end), nxt in zip(regions, [*regions[1:], None])
+            if nxt is None or nxt[0] - end >= min_silence - EPS]
+
+
+def key_pause_point(speech: list[tuple[float, float]], t: float) -> float:
+    """Primer corte de frase en [t, t + KEY_PAUSE_SEARCH_SECONDS]; si no hay, el propio `t`."""
+    return next((b for b in break_points(speech) if t - EPS <= b <= t + KEY_PAUSE_SEARCH_SECONDS), t)
+
+
+def _key_pauses(keys: list[Event], speech: list[tuple[float, float]], last_pause_end: float | None,
+                taken: list[float]) -> list[Assignment]:
+    """Una pausa por momento clave sin hueco, con presupuesto propio (una cada PAUSE_KEY_INTERVAL_SECONDS).
+
+    Si dos chocan, se unen en una sola pausa (la del segundo, cuando ya se ven los dos resultados).
+    """
+    groups: list[tuple[float, list[Event]]] = []
+    for e in sorted(keys, key=lambda x: x.t):
+        at = key_pause_point(speech, e.t)
+        if groups and at - groups[-1][0] < PAUSE_KEY_INTERVAL_SECONDS - EPS:
+            groups[-1] = (max(at, groups[-1][0]), [*groups[-1][1], e])
+        else:
+            groups.append((at, [e]))
+    out: list[Assignment] = []
+    for at, events in groups:
+        if last_pause_end is not None and at - last_pause_end < PAUSE_KEY_INTERVAL_SECONDS - EPS:
+            continue
+        while any(abs(at - start) < PAUSE_CLASH_SECONDS for start in taken):
+            at = round(at + 2 * PAUSE_CLASH_SECONDS, 3)  # ahí ya habla otro hueco
+        out.append(Assignment(Slot(at, at, pause=True), tuple(events[-2:])))
+    return out
+
+
 def _force_pauses(urgent: list[Event], speech: list[tuple[float, float]], last_pause_end: float | None,
                   taken: list[float]) -> list[Assignment]:
-    """Una pausa por evento esencial sin hueco; sin voz próxima o dentro del intervalo mínimo, caduca.
-
-    Los momentos clave van primero y solo exigen PAUSE_KEY_INTERVAL_SECONDS respecto a cualquier pausa.
-    """
-    pauses: list[Assignment] = []
-    chosen: list[float] = []
-    for e in sorted(urgent, key=lambda x: (not x.key, x.t)):
+    """Pausas de los eventos esenciales sin hueco. Los momentos clave van primero, con presupuesto propio
+    (`_key_pauses`); los normales piden el final del tramo de voz y PAUSE_MIN_INTERVAL_SECONDS."""
+    pauses = _key_pauses([e for e in urgent if e.key], speech, last_pause_end, taken)
+    chosen = [a.slot.start for a in pauses]
+    for e in sorted((e for e in urgent if not e.key), key=lambda x: x.t):
         at = pause_point(speech, e.t)
         if at is None or at - e.t > EVENT_MAX_AGE:
             continue
         if any(abs(at - start) < PAUSE_CLASH_SECONDS for start in [*taken, *chosen]):
             continue  # ahí ya habla otro hueco: dos segmentos no pueden empezar a la vez
-        interval = PAUSE_KEY_INTERVAL_SECONDS if e.key else PAUSE_MIN_INTERVAL_SECONDS
-        if not _pause_ok(at, interval, last_pause_end, chosen):
+        if not _pause_ok(at, PAUSE_MIN_INTERVAL_SECONDS, last_pause_end, chosen):
             continue
         pauses.append(Assignment(Slot(at, at, pause=True), (e,)))
         chosen.append(at)

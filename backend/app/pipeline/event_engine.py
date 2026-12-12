@@ -15,7 +15,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from ..config import EVENT_WINDOW_SECONDS, PAUSE_MAX_WORDS
+from ..config import EVENT_WINDOW_SECONDS, KEY_PAUSE_COMBINED_WORDS, PAUSE_MAX_WORDS
 from .decide import MAX_IMPORTANCE, Decision, PrevDescription
 from .dialogue import DialogueLine, lines_in_window
 from .events import Event, format_dialogue
@@ -151,6 +151,7 @@ class EventEngine:
                      prev: PrevDescription | None, lines: list[DialogueLine], context: str,
                      dialogue_on: bool, sem: asyncio.Semaphore) -> tuple[list[_Draft], dict[float, dict]]:
         fallback = [False] * len(assignments)
+        events_of = [a.events for a in assignments]
         items: list[tuple[Gap, VisionResult, Any, dict, bool, bool]] = []
         for i, a in enumerate(assignments):
             gap = pause_gap(self.ing, a.slot.start, a.events) if a.slot.pause else slot_gaps[a.slot.start]
@@ -172,7 +173,8 @@ class EventEngine:
                 return None
             async with sem:
                 if pause:
-                    draft = await _write_pause(self.steps, gap, vis, dec, timing, i)
+                    budget = KEY_PAUSE_COMBINED_WORDS if sum(e.key for e in events_of[i]) > 1 else PAUSE_MAX_WORDS
+                    draft = await _write_pause(self.steps, gap, vis, dec, timing, i, budget)
                 else:
                     draft = await _write_speak(self.steps, gap, vis, dec, timing, i)
             return dataclasses.replace(draft, key=key) if draft else None
@@ -203,10 +205,10 @@ async def _differs(steps: Steps, place: str, new: str, timing: dict[str, float])
 
 
 async def _write_pause(steps: Steps, gap: Gap, vis: VisionResult, dec: Any, timing: dict[str, float],
-                       i: int) -> _Draft | None:
+                       i: int, budget: int = PAUSE_MAX_WORDS) -> _Draft | None:
     """Redacta (PAUSE_MAX_WORDS) y locuta una pausa pedida por el planificador."""
     try:
-        text = await _checked_write(steps, vis, dec, PAUSE_MAX_WORDS, timing, f"pausa {i}")
+        text = await _checked_write(steps, vis, dec, budget, timing, f"pausa {i}")
         if not text.strip():
             return None
         audio = await _call("speak", steps.speak, text, None, timing=timing)

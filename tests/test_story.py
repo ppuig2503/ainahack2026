@@ -108,7 +108,9 @@ def test_key_moment_beats_window_events_and_is_not_combined_with_them():
 def test_key_moment_survives_scene_cut_and_goes_alone():
     evs = [key(1, "a"), Event(5, "new scene", importance=2, scene_start=True), key(3, "b")]
     plan = schedule(evs, [Slot(6, 14), Slot(16, 24)])
-    assert [[e.description for e in a.events] for a in plan.assignments] == [["b"], ["a"]]  # el más reciente primero
+    # el más reciente primero; "a" ya caducó para el 2.º hueco y pide pausa en su propio t (sin voz cerca)
+    assert [(a.slot.start, a.slot.pause, [e.description for e in a.events]) for a in plan.assignments] == [
+        (1, True, ["a"]), (6, False, ["b"]), (16, False, ["new scene"])]
 
 
 def test_dedupe_against_key_uses_time_window():
@@ -128,7 +130,7 @@ def test_key_pause_allowed_inside_normal_interval_but_not_within_20s():
 def test_key_pause_goes_first_and_blocks_close_normal_pause():
     speech = [(5.0, 15.0), (25.0, 30.0)]
     plan = schedule([Event(12.0, "n", importance=3), key(22.0, "k")], [], speech)
-    assert [(a.slot.start, a.events[0].description) for a in plan.assignments] == [(30.0, "k")]
+    assert [(a.slot.start, a.events[0].description) for a in plan.assignments] == [(22.0, "k")]  # sin corte de frase en 6 s: justo en t
 
 
 def test_key_pause_in_process_gaps_within_min_interval(tmp_path):
@@ -236,3 +238,31 @@ def test_cast_label_is_not_duplicated_when_alia_writes_it_partially():
     label = ["l'home calb amb camisa grisa"]
     assert apply_cast_labels("L'home calb surt.", label) == "L'home calb amb camisa grisa surt."
     assert apply_cast_labels("Un home calb amb camisa grisa surt.", label) == "L'home calb amb camisa grisa surt."
+
+
+# --- pausas de momentos clave: cortes de frase, presupuesto propio, unión -----------------------
+
+def test_key_pause_at_first_sentence_break_within_search_window():
+    speech = [(0.0, 10.0), (10.3, 14.0), (20.0, 30.0)]  # cortes: 10.0 (0,3 s), 14.0 (6 s), 30.0
+    plan = schedule([key(8.0)], [], speech)
+    assert [(a.slot.start, a.slot.pause) for a in plan.assignments] == [(10.0, True)]
+    assert [a.slot.start for a in schedule([key(11.0)], [], speech).assignments] == [14.0]
+
+
+def test_key_pause_ignores_tiny_silences_and_falls_back_to_t():
+    speech = [(0.0, 10.0), (10.1, 40.0)]  # 0,1 s no es corte de frase
+    assert [a.slot.start for a in schedule([key(8.0)], [], speech).assignments] == [8.0]
+    assert [a.slot.start for a in schedule([key(8.0)], [], None).assignments] == [8.0]
+
+
+def test_two_colliding_key_pauses_are_combined_into_one():
+    plan = schedule([key(10.0, "a"), key(22.0, "b")], [], [])
+    assert len(plan.assignments) == 1 and [e.description for e in plan.assignments[0].events] == ["a", "b"]
+    assert plan.assignments[0].slot.start == 22.0
+    far = schedule([key(10.0, "a"), key(40.0, "b")], [], [])
+    assert [a.slot.start for a in far.assignments] == [10.0, 40.0]
+
+
+def test_key_events_expire_sooner_for_slots():
+    plan = schedule([key(1.0, "a")], [Slot(14.0, 20.0)], [])
+    assert [(a.slot.pause, a.slot.start) for a in plan.assignments] == [(True, 1.0)]

@@ -49,7 +49,7 @@ from .write import LITERAL_PREFIX, budget_words, rewrite_strict
 
 log = logging.getLogger("descriu.pipeline")
 
-PIPELINE_VERSION = 9  # 9: pasada de historia (momentos clave, ambientación); 8: Gemini mira el vídeo de cada ventana; 7: motor de dos listas (eventos + huecos); 6: nombres de personajes
+PIPELINE_VERSION = 10  # 10: pausas clave en cortes de frase, kind, apertura determinista, reparto de la historia, STORY_RUNS; 9: pasada de historia (momentos clave, ambientación); 8: Gemini mira el vídeo de cada ventana; 7: motor de dos listas (eventos + huecos); 6: nombres de personajes
 ATTEMPTS = 3
 FIT_EPSILON = 1e-6  # s; tolerancia al comparar duración de audio y hueco
 BACKOFF = 0.5  # s; se duplica en cada reintento (0,5 / 1 / 2)
@@ -596,17 +596,19 @@ async def _assign_modes(drafts: list[_Draft], steps: Steps, sem: asyncio.Semapho
                         last_pause_end: float | None) -> list[tuple[Gap, str, Any, Decision]]:
     """Modo por encaje, en orden de huecos: cabe -> duck; no cabe y se permite -> pausa; si no, se descarta."""
     results = []
+    last_key_end = last_pause_end  # los momentos clave llevan su propia cuenta de pausas
     for d in sorted(drafts, key=lambda d: d.gap.start):
         spoken = getattr(d.audio, "text", None) or d.written
         if d.pause:
-            if pause_allowed(d.dec, d.gap.start, last_pause_end, d.key):
+            if pause_allowed(d.dec, d.gap.start, last_key_end if d.key else last_pause_end, d.key):
                 last_pause_end = d.gap.start + float(d.audio.duration)
+                last_key_end = last_pause_end if d.key else last_key_end
                 results.append((d.gap, spoken, d.audio, d.dec.model_copy(update={"mode": "pause"})))
             continue
         if d.fits:
             results.append((d.gap, spoken, d.audio, d.dec.model_copy(update={"mode": "duck"})))
             continue
-        if not pause_allowed(d.dec, d.gap.start, last_pause_end, d.key):
+        if not pause_allowed(d.dec, d.gap.start, last_key_end if d.key else last_pause_end, d.key):
             log.info("hueco %.2f s: el audio (%.1f s) no cabe en %.1f s y no se permite pausa: se descarta",
                      d.gap.start, d.audio.duration, d.gap.duration)
             continue
@@ -619,6 +621,7 @@ async def _assign_modes(drafts: list[_Draft], steps: Steps, sem: asyncio.Semapho
         if not text:
             continue
         last_pause_end = d.gap.start + float(audio.duration)
+        last_key_end = last_pause_end if d.key else last_key_end
         results.append((d.gap, text, audio, d.dec.model_copy(update={"mode": "pause"})))
     return results
 
