@@ -14,14 +14,16 @@ docs/gold: las respuestas de referencia solo sirven para puntuar (scripts/score.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import logging
 import math
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ..config import (CAST_MAX, KEY_DEDUPE_SECONDS, KEY_MERGE_SECONDS, KEY_OPENING_SECONDS, STORY_BLOCK_SECONDS, STORY_KEY_IMPORTANCE,
+from ..config import (CAST_MAX, STORY_MATCH_SECONDS, STORY_RUNS, KEY_DEDUPE_SECONDS, KEY_MERGE_SECONDS, KEY_OPENING_SECONDS, STORY_BLOCK_SECONDS, STORY_KEY_IMPORTANCE,
                       STORY_KEY_MOMENTS_MAX, STORY_MAX_SECONDS, STORY_VIDEO_MAX_MB)
 from .dialogue import DialogueLine, dialogue_regions, regions_in_windows, transcribe_cached
 from .events import Event, format_dialogue
@@ -259,16 +261,58 @@ def parse_story(raw: str, block: Block) -> StoryBlock:
                       tuple(merge_cast_labels(list(_texts(data.get("cast"))))))
 
 
+def _match(m: KeyMoment, others: list[KeyMoment]) -> KeyMoment | None:
+    """Momento de otra llamada a menos de STORY_MATCH_SECONDS (el más cercano)."""
+    near = [o for o in others if abs(o.t - m.t) <= STORY_MATCH_SECONDS]
+    return min(near, key=lambda o: abs(o.t - m.t), default=None)
+
+
+def consensus(runs: list[StoryBlock]) -> StoryBlock:
+    """Un bloque a partir de varias llamadas: solo los momentos clave que salen en todas (tiempo medio, `result`
+    gana a lo demás). Con una sola llamada válida, esa tal cual (unión si otra falló); si no coincide
+    ninguno, los de la primera. Resumen, ambientación y reparto, de la primera."""
+    first, rest = runs[0], runs[1:]
+    if not rest:
+        return first
+    agreed = []
+    for m in first.moments:
+        others = [_match(m, list(r.moments)) for r in rest]
+        if all(others):
+            group = [m, *others]
+            kind = "result" if any(x.kind == "result" for x in group) else m.kind
+            agreed.append(dataclasses.replace(m, t=round(sum(x.t for x in group) / len(group), 3), kind=kind))
+    moments = merge_starts(agreed or list(first.moments))[:STORY_KEY_MOMENTS_MAX]
+    return dataclasses.replace(first, moments=tuple(moments))
+
+
+def _one_run(clip: bytes, block: Block, prompt: str) -> StoryBlock:
+    from ..clients.gemini import describe_video
+
+    return parse_story(describe_video(clip, prompt, response_schema=STORY_SCHEMA), block)
+
+
 def describe_story(video: Path, block: Block, dialogue: str, prev_summary: str, work_dir: Path,
                    prev_cast: tuple[str, ...] = ()) -> StoryBlock:
-    """Paso real: clip 360p sin audio del bloque + transcripción a Gemini."""
-    from ..clients.gemini import describe_video
+    """Paso real: clip 360p sin audio del bloque + transcripción a Gemini, STORY_RUNS veces en paralelo
+    (autoconsistencia: ver `consensus`). Si falla alguna, se sigue con las que han ido bien."""
     from .events_video import window_clip
 
-    clip = window_clip(Path(video), block, work_dir / "clips", max_mb=STORY_VIDEO_MAX_MB)
-    raw = describe_video(clip.read_bytes(), build_story_prompt(block, dialogue, prev_summary, prev_cast),
-                         response_schema=STORY_SCHEMA)
-    return parse_story(raw, block)
+    clip = window_clip(Path(video), block, work_dir / "clips", max_mb=STORY_VIDEO_MAX_MB).read_bytes()
+    prompt = build_story_prompt(block, dialogue, prev_summary, prev_cast)
+    runs = max(1, STORY_RUNS)
+    with ThreadPoolExecutor(max_workers=runs) as pool:
+        futures = [pool.submit(_one_run, clip, block, prompt) for _ in range(runs)]
+    done, errors = [], []
+    for f in futures:
+        try:
+            done.append(f.result())
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+    if not done:
+        raise errors[0]
+    if errors:
+        log.warning("story: %d de %d llamadas fallaron (%s); se sigue con las demás", len(errors), runs, errors[0])
+    return consensus(done)
 
 
 # --- caché y carga perezosa ----------------------------------------------------------------

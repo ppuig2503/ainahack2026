@@ -9,7 +9,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ..config import settings
+from ..config import GEMINI_TEMPERATURE, settings
 
 if TYPE_CHECKING:  # evita importar google-genai si no se usa
     from google import genai
@@ -27,6 +27,14 @@ def get_client() -> "genai.Client":
     from google import genai
 
     return genai.Client(api_key=settings.gemini_api_key)
+
+
+def _generation_config(types: Any, response_schema: dict[str, Any] | None) -> Any:
+    """Temperatura mínima (respuestas lo más repetibles posible) y JSON estricto si hay schema."""
+    if response_schema is None:
+        return types.GenerateContentConfig(temperature=GEMINI_TEMPERATURE)
+    return types.GenerateContentConfig(temperature=GEMINI_TEMPERATURE, response_mime_type="application/json",
+                                       response_schema=response_schema)
 
 
 def describe_images(
@@ -52,11 +60,7 @@ def describe_images(
         if not mime_type:
             raise ValueError("Formato de imagen no reconocido")
         parts.append(types.Part.from_bytes(data=data, mime_type=mime_type))
-    config = None
-    if response_schema is not None:
-        config = types.GenerateContentConfig(
-            response_mime_type="application/json", response_schema=response_schema,
-        )
+    config = _generation_config(types, response_schema)
     response = get_client().models.generate_content(
         model=model or settings.gemini_model, contents=[prompt, *parts], config=config,
     )
@@ -72,10 +76,7 @@ def describe_video(data: bytes, prompt: str, *, model: str | None = None,
 
     if not data:
         raise ValueError("Clip de vídeo vacío")
-    config = None
-    if response_schema is not None:
-        config = types.GenerateContentConfig(response_mime_type="application/json",
-                                             response_schema=response_schema)
+    config = _generation_config(types, response_schema)
     response = get_client().models.generate_content(
         model=model or settings.gemini_model,
         contents=[types.Part.from_bytes(data=data, mime_type="video/mp4"), prompt], config=config)

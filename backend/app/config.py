@@ -125,6 +125,10 @@ STORY_VIDEO_MAX_MB: float = 15.0  # límite del clip (en línea) de un bloque de
 STORY_KEY_MOMENTS_MAX: int = 6
 STORY_KEY_IMPORTANCE: int = 3
 KEY_DEDUPE_SECONDS: float = 3.0  # un evento de ventana a esta distancia de un momento clave se descarta
+STORY_RUNS: int = _env_int("STORY_RUNS", 2)  # llamadas de historia en paralelo; se quedan los momentos que salen en todas (1 = una)
+STORY_MATCH_SECONDS: float = 4.0  # dos momentos de llamadas distintas son el mismo si distan menos de esto
+# Gemini determinista en lo posible (historia, eventos y visión): temperatura mínima.
+GEMINI_TEMPERATURE: float = 0.0
 KEY_MERGE_SECONDS: float = 10.0  # un momento «start» con otro posterior a menos de esto se funde en él
 KEY_OPENING_SECONDS: float = 3.0  # un momento clave tan al principio ya lo cubre la apertura
 # Una pausa por momento clave solo exige este intervalo desde cualquier otra pausa (el normal es PAUSE_MIN_INTERVAL_SECONDS).

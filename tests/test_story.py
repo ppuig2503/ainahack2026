@@ -366,3 +366,59 @@ def test_story_cast_becomes_video_memory_and_skips_merge_cast():
     plain = VideoMemory()
     orch.adopt_story_cast(plain, None)
     assert plain.cast == [] and not plain.cast_fixed
+
+
+# --- menos variación: temperatura 0 y autoconsistencia -------------------------------------
+
+def block_with(*moments):
+    return st.StoryBlock(0.0, 60.0, "s", moments=tuple(st.KeyMoment(t, d, "", k) for t, d, k in moments))
+
+
+def test_consensus_keeps_moments_in_all_runs_and_averages_time():
+    a = block_with((10, "a", "state"), (30, "b", "state"), (50, "only a", "state"))
+    b = block_with((12, "a2", "result"), (33.5, "b2", "state"), (20, "only b", "state"))
+    out = st.consensus([a, b])
+    assert [(m.t, m.description, m.kind) for m in out.moments] == [(11.0, "a", "result"), (31.75, "b", "state")]
+    assert st.consensus([a]) is a  # una sola llamada válida (la otra falló): sus momentos tal cual
+
+
+def test_consensus_without_any_match_falls_back_to_first_run():
+    a, b = block_with((5, "a", "state")), block_with((40, "b", "state"))
+    assert st.consensus([a, b]).moments == a.moments
+
+
+def test_describe_story_runs_in_parallel_and_survives_one_failure(monkeypatch, tmp_path):
+    from backend.app.pipeline import events_video
+    monkeypatch.setattr(events_video, "window_clip", lambda *a, **k: _FakeClip())
+    calls = []
+
+    def one(clip, block, prompt):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("boom")
+        return block_with((10, "a", "state"))
+    monkeypatch.setattr(st, "_one_run", one)
+    monkeypatch.setattr(st, "STORY_RUNS", 2)
+    out = st.describe_story(tmp_path / "v.mp4", BLOCK, "", "", tmp_path)
+    assert len(calls) == 2 and [m.t for m in out.moments] == [10]
+    monkeypatch.setattr(st, "_one_run", lambda *a: (_ for _ in ()).throw(RuntimeError("x")))
+    with pytest.raises(RuntimeError):
+        st.describe_story(tmp_path / "v.mp4", BLOCK, "", "", tmp_path)
+    monkeypatch.setattr(st, "STORY_RUNS", 1)
+    calls.clear()
+    monkeypatch.setattr(st, "_one_run", lambda *a: calls.append(1) or block_with())
+    st.describe_story(tmp_path / "v.mp4", BLOCK, "", "", tmp_path)
+    assert len(calls) == 1
+
+
+class _FakeClip:
+    def read_bytes(self):
+        return b"clip"
+
+
+def test_gemini_config_uses_lowest_temperature():
+    from types import SimpleNamespace
+    from backend.app.clients import gemini
+    types = SimpleNamespace(GenerateContentConfig=lambda **kw: kw)
+    assert gemini._generation_config(types, None) == {"temperature": 0.0}
+    assert gemini._generation_config(types, {"a": 1})["temperature"] == 0.0
