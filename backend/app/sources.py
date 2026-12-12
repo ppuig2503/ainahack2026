@@ -20,7 +20,8 @@ from .pipeline.ingest import probe_duration
 log = logging.getLogger(__name__)
 _builtin_id = id  # `id` se sombrea en los parámetros de las funciones
 
-_LOCAL_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+# Mismo patrón que main.find_video (admite puntos, pero no "..").
+_LOCAL_ID_RE = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._-]*$")
 _YT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 # Valor especial de YT_ALLOWLIST: permite cualquier vídeo (solo para demos locales).
 ALLOW_ANY = "*"
@@ -87,6 +88,10 @@ def _yt_download(video_id: str, dest: Path) -> None:
         "quiet": True,
         "no_warnings": True,
         "noprogress": True,
+        # La red puede ir lenta: más margen y reintentos antes de dar el vídeo por no disponible.
+        "socket_timeout": 60,
+        "retries": 10,
+        "fragment_retries": 10,
         "format": _YT_FORMAT,
         "merge_output_format": "mp4",
         "outtmpl": str(tmp),
@@ -103,7 +108,7 @@ def _yt_download(video_id: str, dest: Path) -> None:
 
 
 async def _resolve_local(id: str) -> VideoInfo:
-    if not _LOCAL_ID_RE.match(id):
+    if not _LOCAL_ID_RE.match(id) or ".." in id:
         raise VideoUnavailable(f"id local no válido: {id!r}")
     path = settings.videos_dir / f"{id}.mp4"
     if not path.is_file():

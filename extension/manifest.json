@@ -1,0 +1,60 @@
+{
+  "manifest_version": 3,
+  "minimum_chrome_version": "116",
+  "name": "__MSG_name__",
+  "description": "__MSG_summary__",
+  "version": "1.0.0",
+  "default_locale": "ca",
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "http://localhost:8000/*"
+  ],
+  "background": {
+    "service_worker": "src/background.js"
+  },
+  "action": {
+    "default_popup": "src/popup.html",
+    "default_title": "__MSG_name__"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.youtube.com/watch*",
+        "http://localhost:8765/*"
+      ],
+      "js": [
+        "src/protocol.js",
+        "src/player.js",
+        "src/content.js"
+      ]
+    }
+  ],
+  "commands": {
+    "toggle": {
+      "suggested_key": {
+        "default": "Alt+Shift+D"
+      },
+      "description": "__MSG_toggle__"
+    },
+    "mode": {
+      "suggested_key": {
+        "default": "Alt+Shift+P"
+      },
+      "description": "__MSG_mode__"
+    },
+    "repeat": {
+      "suggested_key": {
+        "default": "Alt+Shift+R"
+      },
+      "description": "__MSG_repeat__"
+    },
+    "status": {
+      "suggested_key": {
+        "default": "Alt+Shift+S"
+      },
+      "description": "__MSG_status__"
+    }
+  }
+}

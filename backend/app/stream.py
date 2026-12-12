@@ -146,6 +146,22 @@ async def _receive(ws: WebSocket, st: _State) -> Any:
             st.seek.set()
 
 
+async def _with_status(send, st: _State, awaitable, state: str, message: str) -> Any:
+    """Espera `awaitable` enviando `status` cada PROCESSING_STATUS_EVERY s (la descarga
+    de YouTube puede tardar minutos y el contrato pide status al menos cada 5 s)."""
+    work = asyncio.ensure_future(awaitable)
+    try:
+        while True:
+            done, _ = await asyncio.wait({work}, timeout=PROCESSING_STATUS_EVERY)
+            if done:
+                return work.result()
+            await send(_status(state, st.position, message))
+    finally:
+        if not work.done():
+            work.cancel()
+            await asyncio.gather(work, return_exceptions=True)
+
+
 async def _race(st: _State, awaitable) -> Any:
     """Espera `awaitable`, pero se interrumpe si el cliente se va o envía algo inválido."""
     work = asyncio.ensure_future(awaitable)
@@ -195,7 +211,8 @@ async def _session(ws: WebSocket, st: _State) -> None:
 
     await send(_status("fetching", st.position, "Obtenint el vídeo"))
     try:
-        info = await _race(st, sources.resolve(source, vid))
+        info = await _race(st, _with_status(send, st, sources.resolve(source, vid), "fetching",
+                                            "Obtenint el vídeo"))
     except sources.SourceError as e:
         await send(_error(e.code, e.message, e.retryable))
         return
