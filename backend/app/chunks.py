@@ -36,7 +36,7 @@ from .pipeline.ingest import IngestResult, Shot, ingest
 from .pipeline.lookback import add_lookback
 from .pipeline.memory import VideoMemory
 from .pipeline.opening import add_opening
-from .pipeline.orchestrator import PIPELINE_VERSION, Steps, _call, _speech, process_gaps, warn_if_clipped
+from .pipeline.orchestrator import PIPELINE_VERSION, Steps, _call, _speech, engine_mode, process_gaps, warn_if_clipped
 from .schemas import StreamSegment, stream_segment_id
 
 log = logging.getLogger("descriu.chunks")
@@ -218,7 +218,7 @@ async def prepare(video_id: str, video_path: str | Path, *, min_gap: float = MIN
 def params(prep: Prepared, steps: Steps, min_gap: float) -> dict[str, Any]:
     """Parámetros que invalidan la caché de los trozos."""
     return _norm({"video": cache.fingerprint(prep.video_path), "min_gap": min_gap, "stubbed": steps.stubbed,
-                  "pipeline_version": PIPELINE_VERSION, "chunk_seconds": prep.chunk_seconds,
+                  "pipeline_version": PIPELINE_VERSION, "engine": engine_mode(steps), "chunk_seconds": prep.chunk_seconds,
                   "context": bool(prep.context), "dialogue": prep.speech is not None})
 
 
@@ -327,7 +327,7 @@ async def process_chunk(prep: Prepared, n: int, *, steps: Steps, params: dict[st
         memory = _memory_before(prep, n, params, cache_dir)
         results, per_gap = await process_gaps(ing, prep.gaps_in(n), steps, prep.context, prev=prev, sem=sem,
                                               cache_dir=cache_dir, memory=memory, speech=prep.speech,
-                                              span=prep.chunk_range(n),
+                                              span=prep.chunk_range(n), carry=n < prep.n_chunks - 1,
                                               last_pause_end=_last_pause_end(prep, n, params, cache_dir))
         segments = _place(prep, results, cache_dir)
         stages = {k: round(sum(g.get(k, 0.0) for g in per_gap), 3) for k in _STAGES}

@@ -94,6 +94,18 @@ NAME_LINES_MAX: int = 300  # líneas ya procesadas que se recuerdan
 # Pausa solo si el audio no cabe en el hueco, la importancia es máxima y no ha habido otra
 # pausa en los últimos PAUSE_MIN_INTERVAL_SECONDS (segundos de vídeo).
 PAUSE_MIN_INTERVAL_SECONDS: float = 45.0
+# Motor de dos listas: "events" (eventos visuales + huecos, ver pipeline/scheduler_ad.py) o
+# "gaps" (una visión por hueco, el camino anterior).
+ENGINE_MODE: str = _env("ENGINE_MODE", default="gaps")
+EVENT_WINDOW_SECONDS: float = 30.0  # tramo de vídeo que cubre cada llamada de eventos a Gemini
+EVENTS_PER_WINDOW: int = 6  # máximo de eventos por ventana
+EVENT_GRID_FRAMES: int = 12  # fotogramas (graella) por ventana
+EVENT_GRID_COLUMNS: int = 4
+EVENT_MAX_AGE: float = 25.0  # un evento más antiguo que esto (respecto al hueco) caduca
+EVENT_LOW_SLOT_SECONDS: float = 4.0  # un evento de importancia 1 solo entra en huecos de al menos esto
+EVENT_COMBINE_MIN_WORDS: int = 16  # presupuesto de palabras mínimo para unir dos eventos en una frase
+EVENT_COMBINE_MIN_IMPORTANCE: int = 2
+EVENT_PENDING_MAX: int = 12  # eventos sin decir que pasan al trozo siguiente
 # Volumen del vídeo durante una descripción en modo "duck" (lo aplica el reproductor).
 DUCK_VOLUME: float = 0.25
 # Presupuesto de palabras en modo pausa (el vídeo está parado) y tokens máximos de T12.

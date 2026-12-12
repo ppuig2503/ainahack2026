@@ -19,7 +19,7 @@ from .ingest import Shot
 FFMPEG_TIMEOUT_SECONDS = 60
 
 
-def _shot_mids(shots: list[Shot], start: float, end: float) -> tuple[float, ...]:
+def shot_mids(shots: list[Shot], start: float, end: float) -> tuple[float, ...]:
     """Medios de los planos que se solapan con [start, end], recortados a la ventana."""
     mids = []
     for s in shots:
@@ -39,7 +39,7 @@ def add_lookback(gaps: list[Gap], shots: list[Shot]) -> list[Gap]:
         else:
             look_from = round(max(prev_end, g.start - LOOKBACK_MAX_SECONDS), 3)
             out.append(dataclasses.replace(
-                g, look_from=look_from, look_mids=_shot_mids(shots, look_from, g.end)))
+                g, look_from=look_from, look_mids=shot_mids(shots, look_from, g.end)))
         prev_end = g.end
     return out
 
@@ -52,10 +52,11 @@ def _dedupe(times: list[float]) -> list[float]:
     return kept
 
 
-def _fill_largest_gaps(times: list[float], start: float, end: float) -> list[float]:
-    """Añade, hasta GRID_FRAMES, el punto medio del mayor tramo sin fotograma."""
+def _fill_largest_gaps(times: list[float], start: float, end: float,
+                       frames: int = GRID_FRAMES) -> list[float]:
+    """Añade, hasta `frames`, el punto medio del mayor tramo sin fotograma."""
     out = list(times)
-    while len(out) < GRID_FRAMES:
+    while len(out) < frames:
         edges = [start, *out, end]
         width, i = max((edges[k + 1] - edges[k], k) for k in range(len(edges) - 1))
         if width < 2 * GRID_DEDUPE_SECONDS:
@@ -64,13 +65,14 @@ def _fill_largest_gaps(times: list[float], start: float, end: float) -> list[flo
     return out
 
 
-def pick_times(look_from: float, end: float, mids: tuple[float, ...]) -> list[float]:
-    """Hasta GRID_FRAMES instantes ordenados: medios de plano y relleno uniforme."""
+def pick_times(look_from: float, end: float, mids: tuple[float, ...],
+               frames: int = GRID_FRAMES) -> list[float]:
+    """Hasta `frames` instantes ordenados: medios de plano y relleno uniforme."""
     times = _dedupe([m for m in mids if look_from <= m <= end])
-    if len(times) > GRID_FRAMES:  # demasiados planos: muestra repartida
-        step = (len(times) - 1) / (GRID_FRAMES - 1)
-        times = [times[round(i * step)] for i in range(GRID_FRAMES)]
-    return [round(t, 3) for t in _fill_largest_gaps(times, look_from, end)]
+    if len(times) > frames:  # demasiados planos: muestra repartida
+        step = (len(times) - 1) / (frames - 1)
+        times = [times[round(i * step)] for i in range(frames)]
+    return [round(t, 3) for t in _fill_largest_gaps(times, look_from, end, frames)]
 
 
 def format_time(t: float) -> str:
@@ -92,7 +94,7 @@ def _extract_small(video: Path, t: float, out: Path) -> None:
         raise RuntimeError(f"ffmpeg falló en t={t:.2f}s: {proc.stderr.strip()[:300]}")
 
 
-def build_grid(video: Path, times: list[float], out: Path) -> Path:
+def build_grid(video: Path, times: list[float], out: Path, columns: int = GRID_COLUMNS) -> Path:
     """Una sola imagen JPEG con los fotogramas en `times` (en orden) y su hora en cada baldosa."""
     from PIL import Image, ImageDraw
 
@@ -104,11 +106,11 @@ def build_grid(video: Path, times: list[float], out: Path) -> Path:
             tiles.append((t, im.convert("RGB")))
         tmp.unlink(missing_ok=True)
     w, h = tiles[0][1].size
-    rows = -(-len(tiles) // GRID_COLUMNS)
-    sheet = Image.new("RGB", (w * GRID_COLUMNS, h * rows), "black")
+    rows = -(-len(tiles) // columns)
+    sheet = Image.new("RGB", (w * columns, h * rows), "black")
     draw = ImageDraw.Draw(sheet)
     for i, (t, im) in enumerate(tiles):
-        x, y = (i % GRID_COLUMNS) * w, (i // GRID_COLUMNS) * h
+        x, y = (i % columns) * w, (i // columns) * h
         sheet.paste(im.resize((w, h)), (x, y))
         label = format_time(t)
         draw.rectangle([x, y, x + 8 * len(label) + 8, y + 16], fill="black")

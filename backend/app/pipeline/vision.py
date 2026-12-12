@@ -103,10 +103,9 @@ def extract_frames(video: Path, gap: Gap, out_dir: Path | None = None) -> list[P
     return paths
 
 
-def build_prompt(has_prev_shot: bool, context: str = "", opening: bool = False,
-                 look_window: tuple[float, float] | None = None) -> str:
-    """Prompt en inglés para Gemini."""
-    lines = [
+def base_rules() -> list[str]:
+    """Reglas comunes de los prompts de visión (también las usa el de eventos)."""
+    return [
         "You are an audio-description assistant for blind and low-vision viewers.",
         "Describe objectively and briefly (1-2 sentences) what is visible"
         " and what changed, in present tense.",
@@ -119,6 +118,12 @@ def build_prompt(has_prev_shot: bool, context: str = "", opening: bool = False,
         " words; ignore background writing (chalkboards, posters, labels,"
         " clothing) and partially visible or cut-off words; empty string if none.",
     ]
+
+
+def build_prompt(has_prev_shot: bool, context: str = "", opening: bool = False,
+                 look_window: tuple[float, float] | None = None) -> str:
+    """Prompt en inglés para Gemini."""
+    lines = base_rules()
     if opening:
         lines.append(
             "These images are the very beginning of the video. Give an establishing"

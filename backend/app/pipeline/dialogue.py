@@ -77,6 +77,11 @@ def regions_for(regions: list[Region], gaps: list[Gap]) -> list[Region]:
     return [r for r in regions if any(_overlaps(r, w) for w in windows)]
 
 
+def regions_in_windows(regions: list[Region], windows: list[Region]) -> list[Region]:
+    """Tramos que solapan con alguna de las ventanas dadas."""
+    return [r for r in regions if any(_overlaps(r, w) for w in windows)]
+
+
 def _cache_path(out_dir: Path, region: Region) -> Path:
     return out_dir / "dialogue" / f"{region[0]:.2f}_{region[1]:.2f}.json"
 

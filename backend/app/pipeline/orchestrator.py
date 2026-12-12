@@ -28,6 +28,7 @@ from typing import Any, Callable
 from .. import cache
 from ..clients.aina import MissingAinaKeyError
 from ..clients.gemini import MissingGeminiKeyError
+from .. import config
 from ..config import (DIALOGUE_CONTEXT, MIN_GAP_SECONDS, NAME_BIND_MIN_CONFIDENCE, NAME_MAX_ATTEMPTS,
                       NAMES_ENABLED, OPENING_MAX_WORDS, PAUSE_MAX_WORDS,
                       PAUSE_MIN_INTERVAL_SECONDS, settings)
@@ -35,7 +36,7 @@ from ..schemas import Manifest, Segment
 from . import stubs
 from .decide import HIGH_IMPORTANCE, MAX_IMPORTANCE, Decision, PrevDescription
 from .dialogue import (DialogueLine, dialogue_regions, lines_in_window, lines_overlapping, regions_for,
-                       transcribe_cached, transcribe_region)
+                       regions_in_windows, transcribe_cached, transcribe_region)
 from .gaps import Gap, detect_speech, find_gaps
 from .ingest import ingest
 from .lookback import add_lookback
@@ -48,7 +49,7 @@ from .write import LITERAL_PREFIX, budget_words, rewrite_strict
 
 log = logging.getLogger("descriu.pipeline")
 
-PIPELINE_VERSION = 6  # 6: nombres de personajes desde el diálogo
+PIPELINE_VERSION = 7  # 7: motor de dos listas (eventos + huecos); 6: nombres de personajes
 ATTEMPTS = 3
 FIT_EPSILON = 1e-6  # s; tolerancia al comparar duración de audio y hueco
 BACKOFF = 0.5  # s; se duplica en cada reintento (0,5 / 1 / 2)
@@ -77,6 +78,8 @@ class Steps:
     # nombres: extract_names(textos) -> menciones; bind_name(video, línea, nombre, tipo, reparto, frames_dir)
     extract_names: Callable[[list[str]], list[NameMention]] | None = None
     bind_name: Callable[..., tuple[str | None, float]] | None = None
+    # motor de eventos: events(video, ventana, medios de plano, diálogo, frames_dir) -> [Event] (None: sin motor)
+    events: Callable[..., list] | None = None
 
 
 def _real_vision(video: Path, gap: Gap, context: str, frames_dir: Path) -> VisionResult:
@@ -126,11 +129,13 @@ def default_steps(offline: bool = False) -> Steps:
     names = NAMES_ENABLED and dialogue and real_memory and vision is _real_vision
     from .factcheck import is_grounded
     from .names import bind_name, extract_names
+    from .events import describe_events
     return Steps(vision, decide, write, speak, transcribe, sorted(stubbed),
                  places_differ if real_memory else None, merge_cast if real_memory else None,
                  transcribe_region if dialogue else None,
                  is_grounded if real_memory else None, rewrite_strict if real_memory else None,
-                 extract_names if names else None, bind_name if names else None)
+                 extract_names if names else None, bind_name if names else None,
+                 describe_events if vision is _real_vision else None)
 
 
 async def _call(name: str, fn: Callable, *args, timing: dict[str, float] | None = None) -> Any:
@@ -173,7 +178,8 @@ async def process(video_path: str | Path, *, min_gap: float = MIN_GAP_SECONDS, o
         raise FileNotFoundError(video_path)
     steps = steps or default_steps(offline)
     video_id = video_path.stem
-    params = {"min_gap": min_gap, "stubbed": steps.stubbed, "pipeline_version": PIPELINE_VERSION}
+    params = {"min_gap": min_gap, "stubbed": steps.stubbed, "pipeline_version": PIPELINE_VERSION,
+              "engine": engine_mode(steps)}
     if not force and (hit := cache.load(video_id, video_path, params, cache_dir)):
         return hit
     async with _lock(video_id):
@@ -236,13 +242,15 @@ async def _speech(ing: Any, steps: Steps, totals: dict[str, float]) -> list[tupl
 
 async def _load_dialogue(ing: Any, gaps: list[Gap], steps: Steps, speech: list[tuple[float, float]] | None,
                          sem: asyncio.Semaphore, out_dir: Path,
-                         span: tuple[float, float] | None = None) -> list[DialogueLine]:
+                         span: tuple[float, float] | None = None,
+                         windows: list[tuple[float, float]] = ()) -> list[DialogueLine]:
     """Transcribe (en paralelo, con caché) los tramos que miran las ventanas de estos huecos y,
     si hay detección de nombres, todos los del `span` (vídeo entero o rango del trozo)."""
     if speech is None or steps.transcribe_region is None:
         return []
     regions = dialogue_regions(speech)
     todo = regions_for(regions, gaps)
+    todo += [r for r in regions_in_windows(regions, windows) if r not in todo]
     if span is not None and steps.extract_names is not None:
         todo = [r for r in regions if r in todo or (r[0] < span[1] and r[1] > span[0])]
 
@@ -256,14 +264,19 @@ async def _load_dialogue(ing: Any, gaps: list[Gap], steps: Steps, speech: list[t
     return lines
 
 
+def engine_mode(steps: Steps) -> str:
+    """"events" si está configurado y hay paso de eventos; si no, "gaps" (un hueco, una visión)."""
+    return "events" if config.ENGINE_MODE == "events" and steps.events is not None else "gaps"
+
+
 async def process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = "", *,
                        prev: PrevDescription | None = None, sem: asyncio.Semaphore | None = None,
                        cache_dir: Path | None = None, last_pause_end: float | None = None,
                        memory: VideoMemory | None = None,
                        speech: list[tuple[float, float]] | None = None,
-                       span: tuple[float, float] | None = None,
+                       span: tuple[float, float] | None = None, carry: bool = False,
                        ) -> tuple[list[tuple[Gap, str, Any, Decision]], list[dict[str, Any]]]:
-    """Visión (paralelo) -> decisión (serie, encadenando `prev`) -> redacción + voz (paralelo).
+    """Visión -> decisión (serie, encadenando `prev`) -> redacción + voz (paralelo) -> modo por encaje.
 
     Devuelve los resultados de los huecos que produjeron audio (la forma que espera
     `_build_segments`) y los tiempos por hueco. `sem` permite compartir el límite de
@@ -271,21 +284,52 @@ async def process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = "
     `last_pause_end` es el final de la última pausa anterior a estos huecos (para el
     intervalo mínimo entre pausas); el modo (duck/pausa/descartar) se fija al final,
     en orden de huecos, cuando se conoce la duración real del audio.
-    `memory` (lugar y reparto del vídeo) se actualiza EN SITIO durante la decisión: el
-    llamador que encadena trozos lo guarda al terminar; sin él se empieza de cero.
+    `memory` (lugar, reparto y eventos pendientes) se actualiza EN SITIO: el llamador que
+    encadena trozos lo guarda al terminar; sin él se empieza de cero.
+    Con ENGINE_MODE="events" la visión es una llamada por ventana (pipeline/event_engine.py) y los
+    huecos se rellenan con el planificador; la apertura y los huecos de ventanas cuya llamada falla
+    siguen el camino por hueco. `carry`: quedan eventos para el trozo siguiente (streaming).
     """
     memory = memory if memory is not None else VideoMemory()
     out_dir = cache.video_dir(ing.video_id, cache_dir)
-    if steps.vision is _real_vision:
+    from .events import describe_events
+    if steps.vision is _real_vision or steps.events is describe_events:
         # Crear el cliente de Gemini antes de los hilos: si varios lo crean a la vez
         # (lru_cache no es atómico), los clientes sobrantes se cierran y fallan.
         from ..clients.gemini import get_client
         get_client()
     sem = sem or asyncio.Semaphore(settings.max_concurrency)
+    dialogue_on = speech is not None and steps.transcribe_region is not None
+    engine = None
+    if engine_mode(steps) == "events" and (span or gaps):
+        from .event_engine import EventEngine
+        engine = EventEngine(ing, steps, gaps, span or (min(g.start for g in gaps), max(g.end for g in gaps)))
+    lines = await _load_dialogue(ing, gaps, steps, speech, sem, out_dir, span,
+                                 engine.windows if engine else [])
+    per_window: list[dict[str, Any]] = []
+    classic = gaps
+    if engine:
+        per_window = await engine.fetch(lines, sem, out_dir / "frames")
+        classic = engine.classic_gaps()
+    drafts, per_gap = await _gap_drafts(ing, classic, steps, context, prev, sem, out_dir, memory, lines,
+                                        dialogue_on, span)
+    by_start = {g.start: per_gap[i] for i, g in enumerate(classic)}
+    if engine:
+        e_drafts, e_by_start = await engine.drafts(memory, prev, lines, context, dialogue_on, sem,
+                                                   out_dir / "frames", speech, last_pause_end, carry)
+        drafts += e_drafts
+        by_start.update(e_by_start)
+        per_gap += [*per_window, *e_by_start.values()]
+    results = await _assign_modes(drafts, steps, sem, per_gap_by_start=by_start, last_pause_end=last_pause_end)
+    return results, per_gap
+
+
+async def _gap_drafts(ing: Any, gaps: list[Gap], steps: Steps, context: str, prev: PrevDescription | None,
+                      sem: asyncio.Semaphore, out_dir: Path, memory: VideoMemory, lines: list[DialogueLine],
+                      dialogue_on: bool, span: tuple[float, float] | None) -> tuple[list["_Draft"], list[dict]]:
+    """Camino por hueco: visión (paralelo) -> decisión (serie) -> redacción + voz (paralelo)."""
     per_gap: list[dict[str, Any]] = [{"start": g.start, "end": g.end} for g in gaps]
     fallback = [False] * len(gaps)
-    lines = await _load_dialogue(ing, gaps, steps, speech, sem, out_dir, span)
-    dialogue_on = speech is not None and steps.transcribe_region is not None
     mentions = await _extract_mentions(steps, memory, lines, span, per_gap[0] if per_gap else {})
     texts = [lines_in_window(lines, g.look_from if g.look_from is not None else g.start, g.end)
              if dialogue_on else context for g in gaps]
@@ -320,9 +364,7 @@ async def process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = "
             return await _write_speak(steps, gap, visions[i], decisions[i], per_gap[i], i)
 
     drafts = [d for d in await asyncio.gather(*(finish(i, g) for i, g in enumerate(gaps))) if d]
-    results = await _assign_modes(drafts, steps, sem, per_gap_by_start={g.start: per_gap[i] for i, g in enumerate(gaps)},
-                                  last_pause_end=last_pause_end)
-    return results, per_gap
+    return drafts, per_gap
 
 
 async def _decide(steps: Steps, gap: Gap, vis: VisionResult, context: str,
@@ -453,6 +495,7 @@ class _Draft:
     written: str
     audio: Any
     fits: bool
+    pause: bool = False  # pausa pedida por el planificador de eventos: ya redactada para pausa
 
 
 async def _grounded(steps: Steps, vis: VisionResult, text: str, dec: Decision,
@@ -539,6 +582,11 @@ async def _assign_modes(drafts: list[_Draft], steps: Steps, sem: asyncio.Semapho
     results = []
     for d in sorted(drafts, key=lambda d: d.gap.start):
         spoken = getattr(d.audio, "text", None) or d.written
+        if d.pause:
+            if pause_allowed(d.dec, d.gap.start, last_pause_end):
+                last_pause_end = d.gap.start + float(d.audio.duration)
+                results.append((d.gap, spoken, d.audio, d.dec.model_copy(update={"mode": "pause"})))
+            continue
         if d.fits:
             results.append((d.gap, spoken, d.audio, d.dec.model_copy(update={"mode": "duck"})))
             continue

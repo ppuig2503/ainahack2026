@@ -1,0 +1,195 @@
+"""Motor de dos listas dentro del orquestador (ENGINE_MODE="events").
+
+`EventEngine` hace de pegamento: pide los eventos de cada ventana a Gemini (lista 1), construye los
+huecos (lista 2), llama al planificador puro (`scheduler_ad.schedule`) y para cada (hueco, eventos)
+elegido sigue la cadena de siempre: decidir (CatDecide + memoria de lugar y reparto), redactar,
+verificar y locutar. El modo (duck/pausa/descartar) lo fija luego `_assign_modes`.
+La apertura y los huecos de las ventanas cuya llamada de eventos falla siguen el camino por hueco.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import logging
+from pathlib import Path
+from typing import Any
+
+from ..config import EVENT_WINDOW_SECONDS, PAUSE_MAX_WORDS
+from .decide import PrevDescription
+from .dialogue import DialogueLine, lines_in_window
+from .events import Event, format_dialogue
+from .gaps import Gap
+from .lookback import shot_mids
+from .memory import VideoMemory, same_text
+from .orchestrator import (Steps, _call, _checked_write, _decide, _Draft, _track_memory, _with_names,
+                           _write_speak)
+from .scheduler_ad import Assignment, Slot, schedule
+from .vision import VisionResult
+
+log = logging.getLogger("descriu.pipeline")
+
+Window = tuple[float, float]
+
+
+def split_windows(span: Window, size: float = EVENT_WINDOW_SECONDS) -> list[Window]:
+    """Ventanas contiguas e iguales de ~`size` s que cubren `span` (una sola si cabe)."""
+    length = max(span[1] - span[0], 0.0)
+    n = max(1, round(length / size))
+    step = length / n
+    return [(round(span[0] + k * step, 3), round(span[0] + (k + 1) * step, 3)) for k in range(n)]
+
+
+def event_vision(events: tuple[Event, ...]) -> VisionResult:
+    """Visión sintética para la cadena de redacción: las descripciones de los eventos, en orden."""
+    sentences = [e.description if e.description.endswith((".", "!", "?")) else e.description + "."
+                 for e in events]
+    texts = [e.on_screen_text for e in sorted(events, key=lambda e: -e.importance) if e.on_screen_text]
+    people = list(dict.fromkeys(p for e in events for p in e.people))
+    place = next((e.place for e in reversed(events) if e.place), "")
+    return VisionResult(description=" ".join(sentences), on_screen_text=texts[0] if texts else "",
+                        place=place, people=people)
+
+
+def pause_gap(ing: Any, at: float, events: tuple[Event, ...]) -> Gap:
+    """Hueco de longitud cero en `at` (plano que lo contiene) para una pausa; mira atrás desde el evento."""
+    shots = ing.shots
+    idx = next((i for i, s in enumerate(shots) if s.start <= at < s.end), max(len(shots) - 1, 0))
+    return Gap(round(at, 3), round(at, 3), shots[idx], shots[idx - 1] if idx > 0 else None, idx,
+               look_from=round(max(0.0, min(e.t for e in events)), 3))
+
+
+class EventEngine:
+    """Estado de una llamada a `process_gaps` en modo eventos."""
+
+    def __init__(self, ing: Any, steps: Steps, gaps: list[Gap], span: Window) -> None:
+        self.ing, self.steps, self.span = ing, steps, span
+        self.windows = split_windows(span)
+        self.opening = [g for g in gaps if g.opening]
+        self.gaps = [g for g in gaps if not g.opening]
+        self.results: list[list[Event] | None] = [None] * len(self.windows)
+        self.misc: dict[str, float] = {"start": span[0], "end": span[1]}
+
+    def window_of_gap(self, gap: Gap) -> int:
+        """Índice de la ventana que contiene el inicio del hueco (acotado)."""
+        return max((i for i, w in enumerate(self.windows) if w[0] <= gap.start + 1e-6), default=0)
+
+    async def fetch(self, lines: list[DialogueLine], sem: asyncio.Semaphore, frames_dir: Path) -> list[dict]:
+        """Una llamada de eventos por ventana (en paralelo). Devuelve los tiempos por ventana."""
+        timings = [{"start": w[0], "end": w[1]} for w in self.windows]
+
+        async def one(i: int, w: Window) -> None:
+            mids = shot_mids(self.ing.shots, *w)
+            async with sem:
+                try:
+                    self.results[i] = await _call("vision", self.steps.events, self.ing.video_path, w, mids,
+                                                  format_dialogue(lines, *w), frames_dir, timing=timings[i])
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("events falló en ventana %.1f-%.1f s: %s; sus huecos van por hueco", *w, exc)
+                    self.results[i] = None
+
+        await asyncio.gather(*(one(i, w) for i, w in enumerate(self.windows)))
+        log.info("events: %s eventos por ventana", [None if r is None else len(r) for r in self.results])
+        return [*timings, self.misc]
+
+    def _failed(self, gap: Gap) -> bool:
+        return self.results[self.window_of_gap(gap)] is None
+
+    def classic_gaps(self) -> list[Gap]:
+        """Apertura y huecos de ventanas sin eventos: van por el camino por hueco."""
+        return sorted([*self.opening, *(g for g in self.gaps if self._failed(g))], key=lambda g: g.start)
+
+    def slot_gaps(self) -> dict[float, Gap]:
+        return {g.start: g for g in self.gaps if not self._failed(g)}
+
+    def new_events(self) -> list[Event]:
+        """Eventos de las ventanas con respuesta, sin los que cubre la apertura."""
+        opening_end = max((g.end for g in self.opening), default=float("-inf"))
+        return sorted((e for r in self.results if r for e in r if e.t > opening_end), key=lambda e: e.t)
+
+    async def mark_scenes(self, memory: VideoMemory, pending: list[Event], new: list[Event]) -> list[Event]:
+        """Marca `scene_start` en los eventos nuevos cuyo lugar difiere (CatDecide) del anterior."""
+        place = pending[-1].place if pending and pending[-1].place else memory.place
+        out: list[Event] = []
+        for e in new:
+            changed = False
+            if place and e.place and not same_text(place, e.place):
+                changed = await _differs(self.steps, place, e.place, self.misc)
+            if e.place and (changed or not place):
+                place = e.place
+            out.append(dataclasses.replace(e, scene_start=changed))
+        return [*pending, *out]
+
+    async def drafts(self, memory: VideoMemory, prev: PrevDescription | None, lines: list[DialogueLine],
+                     context: str, dialogue_on: bool, sem: asyncio.Semaphore, frames_dir: Path,
+                     speech: list[Window] | None, last_pause_end: float | None,
+                     carry: bool) -> tuple[list[_Draft], dict[float, dict]]:
+        """Planifica, decide en serie y redacta + locuta en paralelo. Devuelve los borradores y tiempos por inicio."""
+        slot_gaps = self.slot_gaps()
+        pending = [Event.from_dict(d) for d in memory.pending]
+        events = await self.mark_scenes(memory, pending, self.new_events())
+        plan = schedule(events, [Slot(g.start, g.end) for g in slot_gaps.values()], speech,
+                        last_pause_end=last_pause_end, span_end=self.span[1], carry=carry)
+        memory.pending = [e.to_dict() for e in plan.pending]
+        log.info("events: %d eventos -> %d asignaciones, %d pendientes", len(events), len(plan.assignments),
+                 len(plan.pending))
+        return await self._chain(plan.assignments, slot_gaps, memory, prev, lines, context, dialogue_on, sem)
+
+    async def _chain(self, assignments: list[Assignment], slot_gaps: dict[float, Gap], memory: VideoMemory,
+                     prev: PrevDescription | None, lines: list[DialogueLine], context: str,
+                     dialogue_on: bool, sem: asyncio.Semaphore) -> tuple[list[_Draft], dict[float, dict]]:
+        fallback = [False] * len(assignments)
+        items: list[tuple[Gap, VisionResult, Any, dict, bool]] = []
+        for i, a in enumerate(assignments):
+            gap = pause_gap(self.ing, a.slot.start, a.events) if a.slot.pause else slot_gaps[a.slot.start]
+            vis = event_vision(a.events)
+            text = lines_in_window(lines, *_dialogue_window(gap)) if dialogue_on else context
+            timing: dict[str, Any] = {"start": gap.start, "end": gap.end}
+            dec = await _decide(self.steps, gap, vis, text, prev, timing, fallback, i)
+            dec = await _track_memory(self.steps, memory, vis, dec, timing, i)
+            dec = _with_names(dec, memory, text if dialogue_on else "")
+            if dec.describe:
+                dec = dec.model_copy(update={"importance": max(dec.importance, *(e.importance for e in a.events))})
+                prev = PrevDescription(text=vis.description, end=gap.end)
+            items.append((gap, vis, dec, timing, a.slot.pause))
+
+        async def finish(i: int, item: tuple) -> _Draft | None:
+            gap, vis, dec, timing, pause = item
+            if not dec.describe:
+                return None
+            async with sem:
+                if pause:
+                    return await _write_pause(self.steps, gap, vis, dec, timing, i)
+                return await _write_speak(self.steps, gap, vis, dec, timing, i)
+
+        drafts = [d for d in await asyncio.gather(*(finish(i, it) for i, it in enumerate(items))) if d]
+        return drafts, {it[0].start: it[3] for it in items}
+
+
+def _dialogue_window(gap: Gap) -> Window:
+    return (gap.look_from if gap.look_from is not None else gap.start), gap.end
+
+
+async def _differs(steps: Steps, place: str, new: str, timing: dict[str, float]) -> bool:
+    """¿Lugar distinto? Sin CatDecide, cadenas distintas = lugar distinto; si CatDecide falla, el mismo."""
+    if steps.places_differ is None:
+        return True
+    try:
+        return await _call("decide", steps.places_differ, place, new, timing=timing)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("places_differ falló (%s): se trata como el mismo lugar", exc)
+        return False
+
+
+async def _write_pause(steps: Steps, gap: Gap, vis: VisionResult, dec: Any, timing: dict[str, float],
+                       i: int) -> _Draft | None:
+    """Redacta (PAUSE_MAX_WORDS) y locuta una pausa pedida por el planificador."""
+    try:
+        text = await _checked_write(steps, vis, dec, PAUSE_MAX_WORDS, timing, f"pausa {i}")
+        if not text.strip():
+            return None
+        audio = await _call("speak", steps.speak, text, None, timing=timing)
+    except Exception as exc:  # noqa: BLE001
+        log.error("write/speak falló en la pausa %d: se descarta: %s", i, exc)
+        return None
+    return _Draft(gap, vis, dec, text, audio, False, pause=True)
