@@ -34,13 +34,14 @@ from .pipeline.decide import PrevDescription
 from .pipeline.gaps import Gap, find_gaps
 from .pipeline.ingest import IngestResult, Shot, ingest
 from .pipeline.lookback import add_lookback
+from .pipeline.memory import VideoMemory
 from .pipeline.opening import add_opening
 from .pipeline.orchestrator import PIPELINE_VERSION, Steps, _call, process_gaps, warn_if_clipped
 from .schemas import StreamSegment, stream_segment_id
 
 log = logging.getLogger("descriu.chunks")
 
-PREPARED_VERSION = 3  # 3: mirada atrás (look_from)
+PREPARED_VERSION = 3  # 3: mirada atrás (look_from); la memoria no cambia lo preparado
 TAIL_TOLERANCE = 0.5  # s
 _STAGES = ("vision", "decide", "write", "speak")
 
@@ -92,11 +93,12 @@ class ChunkResult:
     segments: list[StreamSegment] = field(default_factory=list)
     error: str | None = None
     timings: dict[str, Any] = field(default_factory=dict)
+    memory: dict[str, Any] | None = None  # VideoMemory al terminar el trozo
 
     def to_json(self) -> dict[str, Any]:
         return {"n": self.n, "start": self.start, "end": self.end, "status": self.status,
                 "segments": [s.model_dump() for s in self.segments], "error": self.error,
-                "timings": self.timings}
+                "timings": self.timings, "memory": self.memory}
 
 
 # --- utilidades de caché -----------------------------------------------------
@@ -227,7 +229,7 @@ def load_chunk(prep: Prepared, n: int, params: dict[str, Any], cache_dir: Path |
             return None
         res = ChunkResult(data["n"], data["start"], data["end"], data["status"],
                           [StreamSegment.model_validate(s) for s in data["segments"]],
-                          data.get("error"), data.get("timings", {}))
+                          data.get("error"), data.get("timings", {}), data.get("memory"))
     except (OSError, ValueError, KeyError, TypeError):
         return None
     out = _dir(prep.video_id, cache_dir)
@@ -285,6 +287,20 @@ def _last_pause_end(prep: Prepared, n: int, params: dict[str, Any], cache_dir: P
     return max(ends, default=None)
 
 
+def _memory_before(prep: Prepared, n: int, params: dict[str, Any], cache_dir: Path | None) -> VideoMemory:
+    """Memoria del último trozo anterior terminado (o vacía).
+
+    Limitación: tras un seek o con trozos en paralelo, el trozo n-1 puede no estar listo;
+    se usa el más reciente anterior que lo esté, o memoria vacía, así que el lugar y el
+    reparto pueden quedar desfasados (más etiquetas repetidas o una escena de más).
+    """
+    for k in range(n - 1, -1, -1):
+        res = load_chunk(prep, k, params, cache_dir)
+        if res is not None and res.status == "done" and res.memory is not None:
+            return VideoMemory.from_json(res.memory)
+    return VideoMemory()
+
+
 async def process_chunk(prep: Prepared, n: int, *, steps: Steps, params: dict[str, Any],
                         cache_dir: Path | None = None, sem: asyncio.Semaphore | None = None,
                         retry_failed: bool = True) -> ChunkResult:
@@ -301,14 +317,15 @@ async def process_chunk(prep: Prepared, n: int, *, steps: Steps, params: dict[st
             last = before.segments[-1]
             prev = PrevDescription(text=last.text["ca"], end=last.end)
         ing = dataclasses.replace(prep.ing, video_id=prep.video_id)
+        memory = _memory_before(prep, n, params, cache_dir)
         results, per_gap = await process_gaps(ing, prep.gaps_in(n), steps, prep.context, prev=prev, sem=sem,
-                                              cache_dir=cache_dir,
+                                              cache_dir=cache_dir, memory=memory,
                                               last_pause_end=_last_pause_end(prep, n, params, cache_dir))
         segments = _place(prep, results, cache_dir)
         stages = {k: round(sum(g.get(k, 0.0) for g in per_gap), 3) for k in _STAGES}
         res = ChunkResult(n, start, end, "done", segments, None,
                           {"wall": round(time.perf_counter() - t0, 3), "stages": stages,
-                           "n_gaps": len(per_gap), "n_segments": len(segments)})
+                           "n_gaps": len(per_gap), "n_segments": len(segments)}, memory.to_json())
         log.info("chunk %d [%.1f-%.1f s]: %d segmentos en %.2f s (vision %.2f, decide %.2f, write %.2f, speak %.2f)",
                  n, start, end, len(segments), res.timings["wall"], *(stages[k] for k in _STAGES))
     except Exception as exc:  # noqa: BLE001

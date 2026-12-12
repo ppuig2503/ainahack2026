@@ -25,14 +25,18 @@ RESPONSE_SCHEMA = {
     "properties": {
         "description": {"type": "string"},
         "on_screen_text": {"type": "string"},
+        "place": {"type": "string"},
+        "people": {"type": "array", "items": {"type": "string"}},
     },
-    "required": ["description", "on_screen_text"],
+    "required": ["description", "on_screen_text", "place", "people"],
 }
 
 
 class VisionResult(BaseModel):
     description: str
     on_screen_text: str = ""
+    place: str = ""  # lugar en inglés, frase corta
+    people: list[str] = []  # etiquetas de aspecto de las personas relevantes del fotograma actual
 
 
 def _opening_frame_times(gap: Gap) -> list[float]:
@@ -133,7 +137,13 @@ def build_prompt(has_prev_shot: bool, context: str = "", opening: bool = False,
             "Do not repeat information already present in this dialogue context:\n"
             + context.strip()
         )
-    lines.append('Answer as JSON with the keys "description" and "on_screen_text".')
+    lines.append(
+        'Also fill "place": a short English phrase for where the current shot takes place'
+        ' (e.g. "school classroom", "living room with Christmas tree"), and "people": a list of'
+        ' short appearance labels (clothes, hair, age) of the people who matter in the current'
+        ' (now) frame, e.g. "bald man in grey shirt"; empty list if none. Never identify anyone.'
+    )
+    lines.append('Answer as JSON with the keys "description", "on_screen_text", "place" and "people".')
     return "\n".join(lines)
 
 
@@ -167,5 +177,7 @@ def describe(gap: Gap, frames: list[Path], context: str = "") -> VisionResult:
     except ValueError as exc:  # pydantic ValidationError hereda de ValueError
         raise ValueError(f"Respuesta de Gemini no válida: {raw[:300]!r}") from exc
     return result.model_copy(
-        update={"on_screen_text": clean_on_screen_text(result.on_screen_text)}
+        update={"on_screen_text": clean_on_screen_text(result.on_screen_text),
+                "place": " ".join(result.place.split()),
+                "people": [" ".join(p.split()) for p in result.people if p.strip()]}
     )

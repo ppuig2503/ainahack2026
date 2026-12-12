@@ -69,6 +69,10 @@ GRID_FRAMES: int = 9
 GRID_COLUMNS: int = 3
 GRID_TILE_WIDTH: int = 320
 GRID_DEDUPE_SECONDS: float = 0.4
+# Memoria por vídeo: personajes (etiquetas en catalán) y etiquetas de personas ya vistas.
+CAST_MAX: int = 6
+SEEN_PEOPLE_MAX: int = 30
+CAST_MAX_TOKENS: int = 160
 # Pausa solo si el audio no cabe en el hueco, la importancia es máxima y no ha habido otra
 # pausa en los últimos PAUSE_MIN_INTERVAL_SECONDS (segundos de vídeo).
 PAUSE_MIN_INTERVAL_SECONDS: float = 45.0

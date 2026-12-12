@@ -1,0 +1,90 @@
+"""Memoria por vídeo: lugar actual y personajes ya presentados.
+
+Se construye en la fase secuencial (decisión), así que cada hueco ve lo que han
+dejado los anteriores. Es un contenedor mutable a propósito: `process_gaps` lo
+actualiza en sitio y el llamador (streaming) lo lee al terminar para guardarlo.
+
+- Cambio de escena: el `place` de la visión difiere del guardado. Cadenas
+  iguales (sin mayúsculas/espacios) son el mismo lugar sin llamar a nadie; si
+  difieren, una pregunta sí/no a CatDecide decide.
+- Reparto (`cast`): etiquetas cortas en catalán. Visión da las personas en inglés;
+  solo las etiquetas inglesas NUNCA vistas (`seen`) pasan por una llamada a ALIA
+  que reutiliza etiquetas existentes o añade una nueva. Si falla, el reparto no cambia.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from dataclasses import dataclass, field
+from typing import Any
+
+from backend.app.clients import aina
+from backend.app.config import CAST_MAX, CAST_MAX_TOKENS, SEEN_PEOPLE_MAX
+from backend.app.pipeline.decide import _is_true
+
+log = logging.getLogger("descriu.pipeline")
+
+PLACE_QUESTION = {
+    "diferent": {
+        "type": "noul",
+        "instructions": "Segons l'estat, el lloc nou és un lloc diferent del lloc anterior "
+                        "(una altra sala, un altre espai o un altre indret)?",
+    }
+}
+
+
+@dataclass
+class VideoMemory:
+    place: str | None = None
+    cast: list[str] = field(default_factory=list)
+    seen: list[str] = field(default_factory=list)  # etiquetas inglesas de personas ya procesadas
+
+    def to_json(self) -> dict[str, Any]:
+        return {"place": self.place, "cast": list(self.cast), "seen": list(self.seen)}
+
+    @classmethod
+    def from_json(cls, data: dict[str, Any] | None) -> "VideoMemory":
+        data = data or {}
+        return cls(data.get("place"), list(data.get("cast", [])), list(data.get("seen", [])))
+
+    def copy(self) -> "VideoMemory":
+        return VideoMemory.from_json(self.to_json())
+
+
+def _norm(text: str) -> str:
+    return " ".join(text.casefold().split())
+
+
+def same_text(a: str, b: str) -> bool:
+    return _norm(a) == _norm(b)
+
+
+def places_differ(previous: str, new: str) -> bool:
+    """Pregunta a CatDecide si `new` es un lugar distinto de `previous` (solo si las cadenas difieren)."""
+    state = json.dumps({"lloc_anterior": previous, "lloc_nou": new}, ensure_ascii=False)
+    return _is_true(aina.decide(state, PLACE_QUESTION)["diferent"])
+
+
+def merge_cast(cast: list[str], new_people: list[str]) -> list[str]:
+    """Reparto nuevo: reutiliza etiquetas de `cast` si es la misma persona y añade las nuevas."""
+    prompt = (
+        "Etiquetes de personatges ja presentats (català): "
+        f"{json.dumps(cast, ensure_ascii=False)}\n"
+        f"Persones noves descrites (anglès): {json.dumps(new_people, ensure_ascii=False)}\n"
+        "Retorna NOMÉS una llista JSON amb les etiquetes finals en català. Si una persona nova és "
+        "la mateixa que una etiqueta existent, conserva l'etiqueta existent tal qual; si no, afegeix "
+        "una etiqueta curta i definida, p. ex. \"l'home de la camisa grisa\". "
+        "No identifiquis ningú pel rostre ni afegeixis detalls que no hi siguin."
+    )
+    raw = aina.chat([{"role": "user", "content": prompt}], temperature=0.0, max_tokens=CAST_MAX_TOKENS)
+    start, end = raw.find("["), raw.rfind("]")
+    labels = json.loads(raw[start:end + 1])
+    clean = [" ".join(x.split()) for x in labels if isinstance(x, str) and x.strip()]
+    if not clean:
+        raise ValueError(f"Reparto vacío: {raw[:200]!r}")
+    return clean[-CAST_MAX:]
+
+
+def remember_seen(seen: list[str], people: list[str]) -> list[str]:
+    return [*seen, *people][-SEEN_PEOPLE_MAX:]

@@ -32,17 +32,18 @@ from ..config import (MIN_GAP_SECONDS, OPENING_MAX_WORDS, PAUSE_MAX_WORDS,
                       PAUSE_MIN_INTERVAL_SECONDS, settings)
 from ..schemas import Manifest, Segment
 from . import stubs
-from .decide import MAX_IMPORTANCE, Decision, PrevDescription
+from .decide import HIGH_IMPORTANCE, MAX_IMPORTANCE, Decision, PrevDescription
 from .gaps import Gap, find_gaps
 from .ingest import ingest
 from .lookback import add_lookback
+from .memory import VideoMemory, merge_cast, places_differ, remember_seen, same_text
 from .opening import add_opening, opening_decision
 from .vision import VisionResult
 from .write import budget_words
 
 log = logging.getLogger("descriu.pipeline")
 
-PIPELINE_VERSION = 3  # 3: mirada atrás + graella
+PIPELINE_VERSION = 4  # 4: escenas por lugar + memoria de personajes
 ATTEMPTS = 3
 FIT_EPSILON = 1e-6  # s; tolerancia al comparar duración de audio y hueco
 BACKOFF = 0.5  # s; se duplica en cada reintento (0,5 / 1 / 2)
@@ -59,6 +60,10 @@ class Steps:
     speak: Callable[[str, float | None], Any]  # devuelve algo con .audio (WAV) y .duration
     transcribe: Callable[[Path], str] | None = None
     stubbed: list[str] = field(default_factory=list)
+    # ¿son lugares distintos? (None: cadenas distintas = lugar distinto)
+    places_differ: Callable[[str, str], bool] | None = None
+    # reparto nuevo a partir del actual y de personas nuevas (None: el reparto no cambia)
+    merge_cast: Callable[[list[str], list[str]], list[str]] | None = None
 
 
 def _real_vision(video: Path, gap: Gap, context: str, frames_dir: Path) -> VisionResult:
@@ -101,7 +106,9 @@ def default_steps(offline: bool = False) -> Steps:
     else:
         decide, transcribe = stubs.decide_stub, None
         stubbed += ["decide", "transcribe"]
-    return Steps(vision, decide, write, speak, transcribe, sorted(stubbed))
+    real_memory = not offline and settings.has_aina_key
+    return Steps(vision, decide, write, speak, transcribe, sorted(stubbed),
+                 places_differ if real_memory else None, merge_cast if real_memory else None)
 
 
 async def _call(name: str, fn: Callable, *args, timing: dict[str, float] | None = None) -> Any:
@@ -195,6 +202,7 @@ async def _run(video_path: Path, min_gap: float, steps: Steps,
 async def process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = "", *,
                        prev: PrevDescription | None = None, sem: asyncio.Semaphore | None = None,
                        cache_dir: Path | None = None, last_pause_end: float | None = None,
+                       memory: VideoMemory | None = None,
                        ) -> tuple[list[tuple[Gap, str, Any, Decision]], list[dict[str, Any]]]:
     """Visión (paralelo) -> decisión (serie, encadenando `prev`) -> redacción + voz (paralelo).
 
@@ -204,7 +212,10 @@ async def process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = "
     `last_pause_end` es el final de la última pausa anterior a estos huecos (para el
     intervalo mínimo entre pausas); el modo (duck/pausa/descartar) se fija al final,
     en orden de huecos, cuando se conoce la duración real del audio.
+    `memory` (lugar y reparto del vídeo) se actualiza EN SITIO durante la decisión: el
+    llamador que encadena trozos lo guarda al terminar; sin él se empieza de cero.
     """
+    memory = memory if memory is not None else VideoMemory()
     out_dir = cache.video_dir(ing.video_id, cache_dir)
     if steps.vision is _real_vision:
         # Crear el cliente de Gemini antes de los hilos: si varios lo crean a la vez
@@ -230,6 +241,7 @@ async def process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = "
     decisions: list[Decision] = []
     for i, gap in enumerate(gaps):  # en serie: `prev` es la última descripción realmente decidida
         dec = await _decide(steps, gap, visions[i], context, prev, per_gap[i], fallback, i)
+        dec = await _track_memory(steps, memory, visions[i], dec, per_gap[i], i)
         decisions.append(dec)
         if dec.describe:
             prev = PrevDescription(text=visions[i].description, end=gap.end)
@@ -261,6 +273,47 @@ async def _decide(steps: Steps, gap: Gap, vis: VisionResult, context: str,
     if fallback[i]:
         dec = dec.model_copy(update={"review": True})
     return dec
+
+
+async def _scene_changed(steps: Steps, memory: VideoMemory, vis: VisionResult,
+                         timing: dict[str, float]) -> bool:
+    """Lugar distinto del guardado: cadenas iguales = mismo; si difieren, pregunta a CatDecide."""
+    if not (memory.place and vis.place) or same_text(memory.place, vis.place):
+        return False
+    if steps.places_differ is None:
+        return True
+    try:
+        return await _call("decide", steps.places_differ, memory.place, vis.place, timing=timing)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("places_differ falló (%s): se trata como el mismo lugar", exc)
+        return False
+
+
+async def _update_cast(steps: Steps, memory: VideoMemory, vis: VisionResult,
+                       timing: dict[str, float]) -> None:
+    """Añade al reparto las personas nunca vistas (una llamada a ALIA solo si hay alguna)."""
+    new = [p for p in vis.people if p not in memory.seen]
+    if not new or steps.merge_cast is None:
+        return
+    try:
+        memory.cast = await _call("write", steps.merge_cast, list(memory.cast), new, timing=timing)
+        memory.seen = remember_seen(memory.seen, new)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("merge_cast falló (%s): el reparto no cambia", exc)
+
+
+async def _track_memory(steps: Steps, memory: VideoMemory, vis: VisionResult, dec: Decision,
+                        timing: dict[str, float], i: int) -> Decision:
+    """Cambio de escena (fuerza describir), lugar y reparto; la decisión lleva el reparto a `write`."""
+    if not dec.opening and await _scene_changed(steps, memory, vis, timing):
+        log.info("hueco %d: cambio de lugar %r -> %r", i, memory.place, vis.place)
+        dec = dec.model_copy(update={"describe": True, "new_scene": True,
+                                     "importance": max(dec.importance, HIGH_IMPORTANCE)})
+    if vis.place and (dec.opening or dec.new_scene or not memory.place):
+        memory.place = vis.place
+    if dec.describe:
+        await _update_cast(steps, memory, vis, timing)
+    return dec.model_copy(update={"cast": list(memory.cast)})
 
 
 @dataclass

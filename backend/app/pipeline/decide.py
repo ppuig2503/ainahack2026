@@ -48,6 +48,8 @@ class Decision(BaseModel):
     importance: int
     tipo: str
     opening: bool = False  # la descripción inicial se redacta con otro prompt
+    new_scene: bool = False  # cambio de lugar: la frase empieza por el lugar
+    cast: list[str] = []  # etiquetas de personajes ya presentados (memoria del vídeo)
 
 
 QUESTIONS: dict[str, DecideQuestion] = {

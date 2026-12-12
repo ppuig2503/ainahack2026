@@ -47,6 +47,13 @@ SYSTEM_PROMPT = (
     "explicacions."
 )
 
+CAST_RULE = (
+    "Personatges ja presentats (etiquetes en català): {cast}. Si una persona de la descripció és "
+    "una d'aquestes, usa EXACTAMENT la seva etiqueta; no diguis «un home» ni «una dona» si hi ha "
+    "etiqueta. Si és una persona nova, fes servir una etiqueta curta pel seu aspecte "
+    "(p. ex. «l'home de la camisa grisa»)."
+)
+
 
 def budget_words(gap: Gap, mode: str) -> int:
     """Palabras que caben: fijo en pausa; en duck, las que se dicen en el hueco."""
@@ -68,12 +75,31 @@ def clean(text: str) -> str:
     return first
 
 
+def _people_lines(vision: VisionResult, decision: Decision) -> str:
+    """Líneas de personajes (etiquetas conocidas y personas del fotograma) para el prompt."""
+    lines = ""
+    if vision.people:
+        lines += f"Persones rellevants ara (anglès): {'; '.join(vision.people)}\n"
+    if decision.cast:
+        lines += CAST_RULE.format(cast="; ".join(f"«{c}»" for c in decision.cast)) + "\n"
+    return lines
+
+
+def _scene_line(vision: VisionResult, decision: Decision) -> str:
+    """Escena nueva: la frase empieza por el lugar."""
+    if not (decision.new_scene and vision.place):
+        return ""
+    return (f"L'escena canvia: comença la frase pel lloc nou (en anglès: {vision.place}), "
+            "p. ex. «Al menjador, ...», dins del màxim de paraules.\n")
+
+
 def build_prompt(vision: VisionResult, decision: Decision,
                  budget_words: int) -> list[dict]:
     """Mensajes para ALIA (el texto en pantalla literal no pasa por aquí)."""
     target = max(1, budget_words - WRITE_WORD_MARGIN)
     user = (
         f"Descripció de l'escena (en anglès): {vision.description}\n"
+        f"{_people_lines(vision, decision)}{_scene_line(vision, decision)}"
         f"Escriu l'audiodescripció en català amb unes {target} paraules; "
         f"el màxim absolut és {budget_words} paraules. Usa només fets de la descripció."
     )
@@ -126,10 +152,12 @@ def mentions_text_without_content(vision: VisionResult) -> bool:
     return not vision.on_screen_text.strip() and _describes_text(vision.description)
 
 
-def _opening_prompt(vision: VisionResult, budget_words: int, strict: bool = False) -> list[dict]:
+def _opening_prompt(vision: VisionResult, decision: Decision, budget_words: int,
+                    strict: bool = False) -> list[dict]:
     target = max(1, budget_words - WRITE_WORD_MARGIN)
     user = (
         f"Descripció de l'escena (en anglès): {vision.description}\n"
+        f"{_people_lines(vision, decision)}"
         "Situa l'espectador. La PRIMERA frase és només el lloc on som (i l'hora del dia si es veu), "
         "p. ex. \"Una aula d'institut.\"; després, en una segona frase obligatòria, qui hi ha i què fa. "
         f"Escriu l'audiodescripció en català amb unes {target} paraules; "
@@ -141,9 +169,10 @@ def _opening_prompt(vision: VisionResult, budget_words: int, strict: bool = Fals
     return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
 
 
-def _opening_scene(vision: VisionResult, budget_words: int, strict: bool = False) -> str:
+def _opening_scene(vision: VisionResult, decision: Decision, budget_words: int,
+                   strict: bool = False) -> str:
     """Una llamada a ALIA y recorte al presupuesto."""
-    scene = clean(aina.chat(_opening_prompt(vision, budget_words, strict),
+    scene = clean(aina.chat(_opening_prompt(vision, decision, budget_words, strict),
                             temperature=0.1, max_tokens=WRITE_MAX_TOKENS))
     for _ in range(WRITE_MAX_SHORTEN_TRIES):
         if count_words(scene) <= budget_words:
@@ -172,7 +201,7 @@ def _opening_from_vision(place: str, vision: VisionResult, budget_words: int) ->
     return f"{place} {who}".strip() if who else place
 
 
-def _write_opening(vision: VisionResult, budget_words: int) -> str:
+def _write_opening(vision: VisionResult, decision: Decision, budget_words: int) -> str:
     """Apertura: lugar + personas (+ texto en pantalla literal si cabe; si no, solo el texto)."""
     literal = ""
     if vision.on_screen_text.strip():
@@ -180,10 +209,10 @@ def _write_opening(vision: VisionResult, budget_words: int) -> str:
         budget_words -= count_words(literal)
         if budget_words < OPENING_MIN_SCENE_WORDS:
             return literal
-    scene = _opening_scene(vision, budget_words)
+    scene = _opening_scene(vision, decision, budget_words)
     if not _opening_ok(scene):
         log.info("write: apertura curta (%r); es reintenta amb un prompt més estricte", scene)
-        scene = _opening_scene(vision, budget_words, strict=True)
+        scene = _opening_scene(vision, decision, budget_words, strict=True)
     if not _opening_ok(scene):
         sentences = split_sentences(scene)
         place = sentences[0] if sentences else scene
@@ -194,7 +223,7 @@ def _write_opening(vision: VisionResult, budget_words: int) -> str:
 def write(vision: VisionResult, decision: Decision, budget_words: int) -> str:
     """Redacta la frase en catalán; acorta con reintentos y, si no basta, recorta por frases."""
     if decision.opening:
-        return _write_opening(vision, budget_words)
+        return _write_opening(vision, decision, budget_words)
     if vision.on_screen_text.strip() and (
             decision.tipo == "text" or _describes_text(vision.description)):
         normalized = " ".join(vision.on_screen_text.split())
