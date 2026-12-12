@@ -10,8 +10,9 @@
 
   /**
    * @param {HTMLElement} root  contenidor .tl (ja té .tl-scroll, .tl-inner, ...; vegeu estudi.html)
-   * @param {{duration: () => number, onSelect: (id: string) => void, onNudge: (id: string, delta: number) => void,
-   *   onDelete: (id: string) => void, onSeek: (t: number) => void}} opts
+   * @param {{duration: () => number, onSelect: (id: string, edit: boolean) => void, onNudge: (id: string, delta: number) => void,
+   *   onDelete: (id: string) => void, onSeek: (t: number) => void, onPlayhead: () => void,
+   *   warning: (id: string) => string}} opts
    */
   function create(root, opts) {
     const scroll = root.querySelector(".tl-scroll");
@@ -53,6 +54,8 @@
       adLane.style.setProperty("--lanes", count);
       const tabbable = data.selectedId && sorted.some((s) => s.id === data.selectedId) ? data.selectedId : (sorted[0] && sorted[0].id);
       adLane.replaceChildren(...sorted.map((seg, i) => {
+        const li = document.createElement("li");
+        li.className = "tl-item";
         const b = document.createElement("button");
         b.type = "button";
         b.className = "tl-seg";
@@ -63,16 +66,18 @@
         const selected = seg.id === data.selectedId;
         if (selected) { b.classList.add("is-selected"); b.setAttribute("aria-current", "true"); }
         b.tabIndex = seg.id === tabbable ? 0 : -1;
-        b.style.left = pct(seg.start);
-        b.style.width = pct(Math.max(seg.end - seg.start, 0.4));
-        b.style.setProperty("--lane", lanes[seg.id]);
-        b.setAttribute("aria-label", E.segmentLabel(seg, i) + (problem ? ". Té un avís: mira l'estat de la descripció." : ""));
-        b.setAttribute("aria-describedby", "tl-help");
+        li.style.left = pct(seg.start);
+        li.style.width = pct(Math.max(seg.end - seg.start, 0.4));
+        li.style.setProperty("--lane", lanes[seg.id]);
+        const warning = problem && opts.warning ? opts.warning(seg.id) : "";
+        b.setAttribute("aria-label", E.segmentLabel(seg, i, sorted.length) +
+          (warning ? `. ${warning}` : problem ? ". Té un avís." : ""));
         const mark = document.createElement("span");
         mark.setAttribute("aria-hidden", "true");
         mark.textContent = `${seg.mode === "pause" ? "P" : ""}${i + 1}${problem ? "!" : ""}`;
         b.append(mark);
-        return b;
+        li.append(b);
+        return li;
       }));
       renderRuler();
       renderSpeech();
@@ -111,18 +116,19 @@
         return;
       }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key.toLowerCase() === "p" && !e.shiftKey) { e.preventDefault(); opts.onPlayhead(); return; }
       let target = null;
       if (left) target = all[Math.max(0, i - 1)];
       else if (e.key === "ArrowRight") target = all[Math.min(all.length - 1, i + 1)];
       else if (e.key === "Home") target = all[0];
       else if (e.key === "End") target = all[all.length - 1];
       if (target) { e.preventDefault(); focusSeg(target.dataset.id); return; }
-      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); opts.onSelect(id); }
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); opts.onSelect(id, true); }
       else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); opts.onDelete(id); }
     });
     adLane.addEventListener("click", (e) => {
       const btn = e.target.closest(".tl-seg");
-      if (btn) opts.onSelect(btn.dataset.id);
+      if (btn) opts.onSelect(btn.dataset.id, false);
     });
     // Clic en una zona buida de la regla o dels carrils: busca aquest instant al vídeo.
     inner.addEventListener("click", (e) => {

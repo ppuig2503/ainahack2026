@@ -4,10 +4,11 @@
  * amb node) i com a global `DescriuEdit` (navegador).
  */
 (function (root, factory) {
-  const api = factory();
+  const A11y = typeof module === "object" && module.exports ? require("./a11y.js") : root.DescriuA11y;
+  const api = factory(A11y);
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.DescriuEdit = api;
-})(typeof self !== "undefined" ? self : this, function () {
+})(typeof self !== "undefined" ? self : this, function (A11y) {
   "use strict";
 
   const CONFIG = Object.freeze({
@@ -49,11 +50,12 @@
   const modeName = (mode) => (mode === "pause" ? "pausa" : "atenuació");
   const lengthOf = (seg) => Math.max(0, seg.end - seg.start);
 
-  /** Etiqueta per al lector de pantalla: «Descripció 3, 0:21, atenuació: Tots dos surten…». */
-  function segmentLabel(seg, index) {
+  /** Etiqueta per al lector de pantalla: «Descripció 3 de 12, a 21 segons, atenuació: Tots dos surten…». */
+  function segmentLabel(seg, index, total) {
     const text = (seg.text && seg.text.ca) || "";
     const short = text.length > CONFIG.LABEL_TEXT_MAX ? `${text.slice(0, CONFIG.LABEL_TEXT_MAX - 1).trimEnd()}…` : text;
-    return `Descripció ${index + 1}, ${fmtClock(seg.start)}, ${modeName(seg.mode)}: ${short}`;
+    const of = total ? ` de ${total}` : "";
+    return `Descripció ${index + 1}${of}, a ${A11y.spoken(seg.start)}, ${modeName(seg.mode)}: ${short}`;
   }
 
   /** Mou la descripció (inici i final junts) sense sortir del vídeo; una pausa pot passar del final. */
@@ -168,5 +170,5 @@
 
   return { CONFIG, fmtClock, fmtPrecise, parseTime, segmentLabel, moveTo, nudge, sorted, nextId, fitReport,
            overlappingAds, problemFor, packLanes, rulerTicks, createHistory, toPayload, newSegment, lengthOf,
-           modeName, formatSeconds };
+           modeName, formatSeconds, spoken: A11y.spoken };
 });

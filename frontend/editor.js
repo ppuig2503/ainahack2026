@@ -22,11 +22,9 @@
   const fmt1 = (s) => String(Math.round(s * 10) / 10).replace(".", ",");
 
   // --- Missatges per a lectors de pantalla ---------------------------------------------------
-  const status = $("editor-status");
-  function say(message) {
-    status.textContent = "";
-    requestAnimationFrame(() => { status.textContent = message; });
-  }
+  // Una sola regió polida per pàgina (a11y.js); els errors, a l'assertiva.
+  const A11y = window.DescriuA11y;
+  const say = (message, opts) => A11y.say(message, opts);
 
   // --- Estat i canvis -------------------------------------------------------------------------
   function problemsOf() {
@@ -49,10 +47,15 @@
   function undo() {
     const last = S.history.pop();
     if (!last) return say("No hi ha res per desfer.");
+    const before = new Set(S.segments.map((s) => s.id));
+    const restored = last.snapshot.find((s) => !before.has(s.id));
     S.drafts.clear();
+    if (restored) S.selectedId = restored.id;
     setSegments(last.snapshot);
     scheduleSave();
-    say(`Desfet: ${last.label || "últim canvi"}.`);
+    say(`Desfet: ${last.label || "últim canvi"}.${restored ? ` Descripció recuperada a ${A11y.spoken(restored.start)}.` : ""}`);
+    // Si ha tornat una descripció, el focus hi va; si no, es queda al botó «Desfés» (que no es desactiva de veritat).
+    if (restored) focusItem(restored.id);
   }
 
   // --- Desat ---------------------------------------------------------------------------------
@@ -82,7 +85,7 @@
       if (S.segments === sent) setSaveState("saved");
     } catch (err) {
       setSaveState("error", err.message);
-      say(`No s'han pogut desar els canvis: ${err.message}`);
+      say(`No s'han pogut desar els canvis: ${err.message}`, { assertive: true });
     } finally {
       S.saving = null;
     }
@@ -102,10 +105,10 @@
     announceProblem(moved.id);
   }
 
-  function nudge(id, delta) {
+  function nudge(id, delta, fromTimeline = false) {
     const seg = find(id);
     if (seg) moveSegment(id, seg.start + delta, `Moure ${E.fmtPrecise(seg.start)}`);
-    if (S.timeline) S.timeline.focusSeg(id);
+    if (fromTimeline && S.timeline) S.timeline.focusSeg(id);   // des dels botons del panell, el focus no es mou
   }
 
   function announceProblem(id) {
@@ -146,7 +149,7 @@
     } catch (err) {
       if (S.busy.get(id) === token) S.busy.delete(id);
       updateItem(id);
-      say(`No s'ha pogut sintetitzar: ${err.message} El text no s'ha aplicat.`);
+      say(`No s'ha pogut sintetitzar: ${err.message} El text no s'ha aplicat.`, { assertive: true });
     }
   }
 
@@ -154,7 +157,7 @@
     const i = E.sorted(S.segments).findIndex((s) => s.id === id);
     if (i < 0) return;
     commit(S.segments.filter((s) => s.id !== id), "Esborrar descripció",
-           "Descripció esborrada. Prem Desfés per recuperar-la.");
+           "Descripció esborrada. Prem Desfés o Control Z per recuperar-la.");
     if (S.selectedId === id) S.selectedId = null;
     const next = E.sorted(S.segments)[Math.min(i, S.segments.length - 1)];
     if (next) focusItem(next.id); else $("new-text").focus();
@@ -165,12 +168,19 @@
     const text = $("new-text").value.replace(/\s+/g, " ").trim();
     const mode = document.querySelector('input[name="new-mode"]:checked').value;
     const err = $("new-error");
-    err.textContent = "";
-    if (!text) { err.textContent = "Escriu el text de la descripció."; return $("new-text").focus(); }
-    const start = video.currentTime;
+    const field = $("new-text");
     const button = $("new-add");
+    if (button.getAttribute("aria-busy") === "true") return;
+    err.textContent = "";
+    field.removeAttribute("aria-invalid");
+    if (!text) {
+      err.textContent = "Error: escriu el text de la descripció.";
+      field.setAttribute("aria-invalid", "true");
+      return field.focus();
+    }
+    const start = video.currentTime;
     button.setAttribute("aria-busy", "true");
-    button.disabled = true;
+    button.setAttribute("aria-disabled", "true");
     say("Sintetitzant la veu…");
     try {
       const r = await Api.synthesize(S.project.video_id, { text, start, mode });
@@ -181,18 +191,25 @@
       select(seg.id, { seek: false });
       focusItem(seg.id);
     } catch (e) {
-      err.textContent = e.message;
+      err.textContent = `Error: ${e.message}`;
     } finally {
       button.removeAttribute("aria-busy");
-      button.disabled = false;
+      button.removeAttribute("aria-disabled");
     }
   }
 
-  function select(id, { seek = true } = {}) {
+  function select(id, { seek = true, edit = false } = {}) {
     S.selectedId = id;
     const seg = find(id);
     if (seg && seek) video.currentTime = seg.start;
     renderAll();
+    if (edit && seg) {
+      // Amb teclat, obrir una descripció porta el focus al seu text i ho diu.
+      const i = E.sorted(S.segments).findIndex((s) => s.id === id);
+      const ta = list.querySelector(`[data-id="${CSS.escape(id)}"] textarea`);
+      if (ta) ta.focus();
+      say(`Editant la descripció ${i + 1} de ${S.segments.length}, a ${A11y.spoken(seg.start)}. Esc torna a la línia de temps.`);
+    }
   }
 
   // --- Llista de descripcions ------------------------------------------------------------------
@@ -208,54 +225,83 @@
     return node;
   };
 
+  const choice = (name, value, labelText, hintText, onChange) => {
+    const id = `${name}-${value}`;
+    const input = el("input", { type: "radio", id, name, value, "aria-describedby": `${id}-d` });
+    input.addEventListener("change", onChange);
+    return el("div", { class: "choice mini" }, input, el("label", { for: id, text: labelText }),
+              el("span", { id: `${id}-d`, class: "choice-desc", text: hintText }));
+  };
+
   function buildItem(seg) {
     const id = seg.id;
-    const uid = `s-${id}`;
+    const uid = `s-${id.replace(/[^\w-]/g, "_")}`;
     const head = el("button", { type: "button", class: "seg-head", id: `${uid}-head`, "aria-controls": `${uid}-body` });
-    head.append(el("span", { class: "tc seg-tc", "aria-hidden": "true" }), el("span", { class: "seg-excerpt" }),
-                el("span", { class: "seg-chips" }));
-    head.addEventListener("click", () => select(id, { seek: true }));
+    // El nom del botó surt del seu contingut (text sencer i el que es veu): ordre, instant, text, mode.
+    head.append(el("span", { class: "visually-hidden seg-order" }), el("span", { class: "tc seg-tc", "aria-hidden": "true" }),
+                el("span", { class: "seg-excerpt" }), el("span", { class: "seg-chips" }));
+    head.addEventListener("click", () => select(id, { seek: true, edit: true }));
 
-    const time = el("input", { type: "text", id: `${uid}-t`, class: "mono-input seg-time", inputmode: "decimal", autocomplete: "off", size: "7" });
+    const time = el("input", { type: "text", id: `${uid}-t`, class: "mono-input seg-time", inputmode: "decimal", autocomplete: "off",
+                               size: "7", "aria-describedby": `${uid}-t-h ${uid}-t-e` });
     time.addEventListener("change", () => {
       const t = E.parseTime(time.value);
       const cur = find(id);
-      if (t == null) { say("No entenc el temps. Escriu-lo com 1:23.4 o 83,4."); return updateItem(id); }
+      const err = body.querySelector(".seg-time-error");
+      if (t == null) {
+        err.textContent = "Error: no entenc el temps. Escriu-lo com 1:23.4 o 83,4.";
+        time.setAttribute("aria-invalid", "true");
+        say(err.textContent, { assertive: true });
+        return;
+      }
+      err.textContent = "";
+      time.removeAttribute("aria-invalid");
       if (cur) moveSegment(id, t, `Moure ${E.fmtPrecise(cur.start)}`);
       updateItem(id);
     });
-    const minus = el("button", { type: "button", class: "btn btn-small", "data-act": "back" }, "−0,1 s");
-    const plus = el("button", { type: "button", class: "btn btn-small", "data-act": "fwd" }, "+0,1 s");
-    minus.addEventListener("click", () => nudge(id, -E.CONFIG.NUDGE));
-    plus.addEventListener("click", () => nudge(id, E.CONFIG.NUDGE));
+    // Text visible curt; el nom accessible diu «segons» sencer (i conté el text visible).
+    const nudgeBtn = (act, word, delta) => {
+      const b = el("button", { type: "button", class: "btn btn-small", "data-act": act, "aria-label": `${word} 0,1 segons` },
+                   `${word} 0,1 s`);
+      b.addEventListener("click", () => nudge(id, delta));
+      return b;
+    };
+    const minus = nudgeBtn("back", "Endarrereix", -E.CONFIG.NUDGE);
+    const plus = nudgeBtn("fwd", "Avança", E.CONFIG.NUDGE);
 
-    const text = el("textarea", { id: `${uid}-x`, rows: "3", maxlength: "400" });
+    const text = el("textarea", { id: `${uid}-x`, rows: "3", maxlength: "400", "aria-describedby": `${uid}-x-h` });
     text.addEventListener("change", () => applyText(id, text.value));
     text.addEventListener("keydown", (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); applyText(id, text.value); }
     });
 
     const modes = el("fieldset", { class: "seg-mode" }, el("legend", { class: "label", text: "Com s'insereix" }));
-    for (const [value, label, hint] of [["duck", "Atenuació", "el so del vídeo baixa"], ["pause", "Pausa", "el vídeo s'atura"]]) {
-      const input = el("input", { type: "radio", name: `${uid}-m`, value });
-      input.addEventListener("change", () => setMode(id, value));
-      modes.append(el("label", { class: "choice mini" }, input, el("strong", { text: label }), el("span", { text: hint })));
-    }
+    modes.append(choice(`${uid}-m`, "duck", "Atenuació", "el so del vídeo baixa", () => setMode(id, "duck")),
+                 choice(`${uid}-m`, "pause", "Pausa", "el vídeo s'atura", () => setMode(id, "pause")));
 
     const state = el("p", { class: "seg-state" });
     const toPause = el("button", { type: "button", class: "btn btn-small", "data-act": "to-pause", text: "Canvia a pausa" });
     toPause.addEventListener("click", () => setMode(id, "pause"));
-    const listen = el("button", { type: "button", class: "btn btn-small", "data-act": "listen", text: "Escolta la veu" });
+    const listen = el("button", { type: "button", class: "btn btn-small", "data-act": "listen", text: "Escolta la veu", "aria-describedby": `${uid}-l-h` });
     listen.addEventListener("click", () => { const s = find(id); if (s) window.descriu.previewVoice(s); });
-    const inVideo = el("button", { type: "button", class: "btn btn-small", "data-act": "context", text: "Mira-ho al vídeo" });
+    const inVideo = el("button", { type: "button", class: "btn btn-small", "data-act": "context", text: "Mira-ho al vídeo", "aria-describedby": `${uid}-l-h` });
     inVideo.addEventListener("click", () => { const s = find(id); if (s) window.descriu.previewInContext(s); });
-    const del = el("button", { type: "button", class: "btn btn-small btn-danger", "data-act": "delete", text: "Esborra" });
+    const del = el("button", { type: "button", class: "btn btn-small btn-danger", "data-act": "delete", text: "Esborra", "aria-describedby": `${uid}-d-h` });
     del.addEventListener("click", () => remove(id));
 
-    const body = el("div", { class: "seg-body", id: `${uid}-body`, role: "group", "aria-labelledby": `${uid}-head` },
-      el("div", { class: "field" }, el("label", { for: `${uid}-x`, text: "Text de la descripció" }), text),
-      el("div", { class: "seg-timing" }, el("label", { for: `${uid}-t`, text: "Inici" }), time, minus, plus),
-      modes, state, toPause, el("div", { class: "seg-actions" }, listen, inVideo, del));
+    const body = el("div", { class: "seg-body", id: `${uid}-body`, role: "group" },
+      el("div", { class: "field" }, el("label", { for: `${uid}-x`, text: "Text de la descripció" }), text,
+         el("p", { id: `${uid}-x-h`, class: "hint", text: "S'aplica en sortir del camp o amb Control + Intro, i la veu es torna a sintetitzar." })),
+      el("div", { class: "seg-timing" }, el("label", { for: `${uid}-t`, text: "Inici" }), time, minus, plus,
+         el("p", { id: `${uid}-t-h`, class: "hint seg-time-hint", text: "Format minuts:segons, per exemple 1:23.4, o només segons, com 83,4." }),
+         el("p", { id: `${uid}-t-e`, class: "form-error seg-time-error" })),
+      modes, state, toPause,
+      el("div", { class: "seg-actions" }, listen, inVideo, del),
+      el("p", { id: `${uid}-l-h`, class: "visually-hidden", text: "Escolta la veu només reprodueix la descripció, sense vídeo. Mira-ho al vídeo comença tres segons abans." }),
+      el("p", { id: `${uid}-d-h`, class: "visually-hidden", text: "Es pot desfer amb el botó Desfés." }));
+    body.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); if (S.timeline) S.timeline.focusSeg(id); }
+    });
     return el("li", { class: "seg", "data-id": id }, head, body);
   }
 
@@ -278,7 +324,8 @@
     const body = li.querySelector(".seg-body");
     const draft = S.drafts.get(seg.id);
     head.setAttribute("aria-expanded", String(open));
-    head.setAttribute("aria-label", `${E.segmentLabel(seg, i)}. ${open ? "Plegar" : "Editar"}.`);
+    head.querySelector(".seg-order").textContent = `Descripció ${i + 1} de ${S.segments.length}, a ${A11y.spoken(seg.start)}. `;
+    body.setAttribute("aria-label", `Edició de la descripció ${i + 1} de ${S.segments.length}`);
     head.querySelector(".seg-tc").textContent = `[${E.fmtClock(seg.start)}]`;
     head.querySelector(".seg-excerpt").textContent = draft || seg.text.ca;
     const state = describeState(seg);
@@ -295,8 +342,6 @@
     st.textContent = state.text;
     st.classList.toggle("is-warn", state.warn);
     body.querySelector('[data-act="to-pause"]').hidden = !state.pause;
-    body.querySelector('[data-act="back"]').setAttribute("aria-label", `Mou 0,1 s abans, ara a ${E.fmtPrecise(seg.start)}`);
-    body.querySelector('[data-act="fwd"]').setAttribute("aria-label", `Mou 0,1 s després, ara a ${E.fmtPrecise(seg.start)}`);
   }
 
   function focusItem(id) {
@@ -323,17 +368,17 @@
   function renderAll() {
     renderList();
     S.timeline.render({ segments: S.segments, speech: S.speech, selectedId: S.selectedId, problems: problemsOf() });
-    $("undo-btn").disabled = S.history.size === 0;
-    $("new-add").textContent = `Afegeix a [${E.fmtClock(video.currentTime)}]`;
+    $("undo-btn").setAttribute("aria-disabled", String(S.history.size === 0));
+    $("new-add").textContent = `Afegeix a ${E.fmtClock(video.currentTime)}`;
     const warnings = problemsOf().size;
-    $("warn-summary").textContent = warnings ? `${warnings} descripcions amb avís` : "";
+    $("warn-summary").textContent = warnings ? `· ${warnings} ${warnings === 1 ? "descripció amb avís" : "descripcions amb avís"}` : "";
   }
 
   // --- Reproductor, línia de temps i teclat ----------------------------------------------------
   function bindPlayback() {
     const tick = () => {
       S.timeline.setPlayhead(video.currentTime);
-      $("new-add").textContent = `Afegeix a [${E.fmtClock(video.currentTime)}]`;
+      $("new-add").textContent = `Afegeix a ${E.fmtClock(video.currentTime)}`;
     };
     video.addEventListener("timeupdate", tick);
     video.addEventListener("seeked", tick);
@@ -341,6 +386,18 @@
     let raf = 0;
     const loop = () => { tick(); raf = video.paused ? 0 : requestAnimationFrame(loop); };
     video.addEventListener("play", () => { if (!raf) raf = requestAnimationFrame(loop); });
+  }
+
+  // «P» a la línia de temps: porta el focus a la descripció més propera al cursor del vídeo.
+  function goToPlayhead() {
+    const sorted = E.sorted(S.segments);
+    if (!sorted.length) return say("Encara no hi ha cap descripció.");
+    const t = video.currentTime;
+    const before = sorted.filter((s) => s.start <= t);
+    const seg = before.length ? before[before.length - 1] : sorted[0];
+    const i = sorted.indexOf(seg);
+    S.timeline.focusSeg(seg.id);
+    say(`Cursor del vídeo a ${A11y.spoken(t)}. Descripció més propera: ${i + 1} de ${sorted.length}, a ${A11y.spoken(seg.start)}.`);
   }
 
   document.addEventListener("keydown", (e) => {
@@ -365,10 +422,12 @@
   const humanSize = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1).replace(".", ",")} MB` : `${Math.max(1, Math.round(n / 1024))} kB`);
 
   async function runExport(kind, button) {
+    if (button.getAttribute("aria-busy") === "true") return;
     const out = $(`dl-${kind}-out`);
     const fmt = kind === "audio" ? document.querySelector('input[name="audio-format"]:checked').value : "wav";
-    button.disabled = true;
+    // aria-disabled (no disabled): el botó té el focus i no s'ha de perdre mentre es genera.
     button.setAttribute("aria-busy", "true");
+    button.setAttribute("aria-disabled", "true");
     out.textContent = KINDS[kind].busy;
     say(KINDS[kind].busy);
     try {
@@ -377,14 +436,14 @@
       const info = await Api.exportAs(S.project.video_id, kind, fmt);
       const link = el("a", { href: info.url, download: info.filename, text: `Descarrega ${info.filename} (${humanSize(info.size)})` });
       out.replaceChildren(link);
-      say(`${KINDS[kind].label} a punt: ${info.filename}.`);
-      link.click();
+      say(`${KINDS[kind].label} a punt: ${info.filename}, ${humanSize(info.size)}. El focus és a l'enllaç de descàrrega: prem Intro per descarregar-lo.`);
+      link.focus();   // no es descarrega sol: l'usuari decideix, amb el focus ja a l'enllaç
     } catch (err) {
       out.textContent = `Error: ${err.message}`;
-      say(`No s'ha pogut generar: ${err.message}`);
+      say(`No s'ha pogut generar: ${err.message}`, { assertive: true });
     } finally {
-      button.disabled = false;
       button.removeAttribute("aria-busy");
+      button.removeAttribute("aria-disabled");
     }
   }
 
@@ -413,7 +472,7 @@
     $("editor-profile").textContent = project.profile === "brief" ? "Breu" : "Extensa";
     $("restore-btn").hidden = !canRestore;
     window.descriu.loadVideo(project.video_id);
-    document.title = `${project.filename.replace(/\.mp4$/i, "")} · Estudi · Descriu`;
+    document.title = `Editor: ${project.filename.replace(/\.mp4$/i, "")} · Descriu`;
     S.segments = E.sorted(manifest.segments);
     window.descriu.setSegments(S.segments);
     setSaveState("saved");
@@ -422,15 +481,20 @@
 
   function init() {
     S.timeline = window.DescriuTimeline.create($("timeline"), {
-      duration, onSelect: (id) => select(id, { seek: true }), onNudge: nudge, onDelete: remove,
+      duration, onSelect: (id, edit) => select(id, { seek: true, edit }), onNudge: (id, d) => nudge(id, d, true),
+      onDelete: remove, onPlayhead: goToPlayhead,
+      warning: (id) => { const seg = find(id); return seg ? describeState(seg).text : ""; },
       onSeek: (t) => { video.currentTime = t; },
     });
     bindPlayback();
     $("undo-btn").addEventListener("click", undo);
     $("restore-btn").addEventListener("click", restoreOriginal);
     $("new-form").addEventListener("submit", addSegment);
-    $("zoom-in").addEventListener("click", () => say(`Zoom ${S.timeline.setZoom(S.timeline.zoom * 2)} vegades.`));
-    $("zoom-out").addEventListener("click", () => say(`Zoom ${S.timeline.setZoom(S.timeline.zoom / 2)} vegades.`));
+    $("new-text").addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); $("new-form").requestSubmit(); }
+    });
+    $("zoom-in").addEventListener("click", () => say(`Línia de temps apropada: zoom ${S.timeline.setZoom(S.timeline.zoom * 2)} vegades.`));
+    $("zoom-out").addEventListener("click", () => say(`Línia de temps allunyada: zoom ${S.timeline.setZoom(S.timeline.zoom / 2)} vegades.`));
     document.querySelectorAll("[data-export]").forEach((b) => b.addEventListener("click", () => runExport(b.dataset.export, b)));
   }
 

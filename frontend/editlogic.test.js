@@ -18,8 +18,9 @@ test("formats i anàlisi de temps", () => {
 
 test("l'etiqueta del bloc és llegible per a un lector de pantalla", () => {
   assert.strictEqual(E.segmentLabel(seg("a", 21, 24, "duck", "Tots dos surten molt elegants."), 2),
-    "Descripció 3, 0:21, atenuació: Tots dos surten molt elegants.");
-  assert.match(E.segmentLabel(seg("a", 5, 6, "pause"), 0), /^Descripció 1, 0:05, pausa: /);
+    "Descripció 3, a 21 segons, atenuació: Tots dos surten molt elegants.");
+  assert.strictEqual(E.segmentLabel(seg("a", 65, 66), 2, 12), "Descripció 3 de 12, a 1 minut 5 segons, atenuació: Text");
+  assert.match(E.segmentLabel(seg("a", 5, 6, "pause"), 0), /^Descripció 1, a 5 segons, pausa: /);
   assert.ok(E.segmentLabel(seg("a", 1, 2, "duck", "x".repeat(300)), 0).endsWith("…"));
 });
 
