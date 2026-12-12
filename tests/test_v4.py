@@ -51,7 +51,7 @@ def test_gaps_v3_unchanged():
 
 def test_min_gap_and_version(v4):
     from backend.app.pipeline.orchestrator import pipeline_version
-    assert config.min_gap() == 1.2 and pipeline_version() == 13
+    assert config.min_gap() == 1.2 and pipeline_version() == 14
 
 
 def test_min_gap_and_version_v3():
