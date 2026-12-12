@@ -30,7 +30,7 @@ Vídeos de la demo (voz original en catalán, La família del Super3):
 | Vídeo | Id | Duración | Segmentos (modelos reales) |
 | --- | --- | --- | --- |
 | «El quiz dels animals» | `oAM37DuXX-U` | 70 s | 2 |
-| «Hem de parlar» | `5XMczt1MS9Q` | 180 s | 5 huecos de ≥ 2 s (casi todo diálogo) |
+| «Hem de parlar» | `5XMczt1MS9Q` | 180 s | 4 (casi todo diálogo; caché calentada en 15 min) |
 
 ## Guion
 
