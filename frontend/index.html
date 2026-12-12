@@ -3,172 +3,204 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Descriu · Reproductor amb audiodescripció</title>
-  <link rel="stylesheet" href="styles.css">
+  <title>Descriu · Audiodescripció automàtica en català</title>
+  <meta name="description" content="Descriu escriu i locuta en català el que passa a la imatge dels vídeos, per a persones cegues o amb baixa visió i per a qui fa vídeos.">
+  <meta name="color-scheme" content="light dark">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/player.css">
+  <link rel="stylesheet" href="/css/landing.css">
 </head>
 <body>
-  <a class="skip-link" href="#player">Salta al reproductor</a>
+  <a class="skip-link" href="#main">Salta al contingut</a>
 
-  <!-- Icones pròpies (SVG en línia, sense dependències) -->
-  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
-    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.2-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></symbol>
-    <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></symbol>
-    <symbol id="i-vol" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
-    <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 9.5l5 5m0-5l-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
-    <symbol id="i-prev" viewBox="0 0 24 24"><path d="M7 6h2v12H7zM10.5 12l8 6V6z"/></symbol>
-    <symbol id="i-next" viewBox="0 0 24 24"><path d="M15 6h2v12h-2zM13.5 12l-8 6V6z"/></symbol>
-    <symbol id="i-ext" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm-2 5h1.6v8H10zm3 0h1.6v8H13z"/></symbol>
-    <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-    <symbol id="i-exitfull" viewBox="0 0 24 24"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-    <symbol id="i-replay" viewBox="0 0 24 24"><path d="M12 5V2L7 6l5 4V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z"/></symbol>
-  </svg>
-
-  <header class="masthead">
-    <a class="brand" href="/" aria-label="Descriu, inici">
-      <span class="brand-mark" aria-hidden="true">AD</span>
-      <span class="brand-name">Descriu</span>
-    </a>
-
-    <section class="pick" aria-label="Selecció de vídeo">
-      <label for="video-select" class="visually-hidden">Vídeo de demostració</label>
-      <select id="video-select">
-        <option value="" disabled selected>Carregant…</option>
-      </select>
-      <button id="process-btn" type="button" class="pill pill-primary">Genera l'audiodescripció</button>
-    </section>
-
-    <div id="process-status" class="process-status" role="status" aria-live="polite" hidden>
-      <span class="spinner" id="process-progress" aria-hidden="true"></span>
-      <span id="process-text"></span>
+  <header class="top">
+    <div class="wrap top-inner">
+      <a class="brand" href="/"><span class="tc" aria-hidden="true">[AD]</span> Descriu<span class="visually-hidden"> (inici)</span></a>
+      <nav aria-label="Principal" class="top-nav">
+        <a href="#com-funciona">Com funciona</a>
+        <a href="#prova">Prova-ho</a>
+        <a href="/estudi" class="link-arrow">Estudi per a creadors</a>
+        <a href="/accessibilitat">Accessibilitat</a>
+      </nav>
     </div>
   </header>
 
-  <main class="watch" id="main">
-    <div class="primary">
-      <section id="player" class="player paused" aria-label="Reproductor" tabindex="-1">
-        <video id="video" preload="metadata" playsinline crossorigin="anonymous"
-               aria-describedby="shortcuts-help"></video>
-
-        <div id="ad-caption" class="ad-caption" aria-hidden="true" hidden></div>
-        <div id="ad-chip" class="ad-chip" aria-hidden="true" hidden>
-          <span class="ad-chip-dot"></span><span id="ad-chip-text">Audiodescripció</span>
+  <main id="main" tabindex="-1">
+    <section class="hero" aria-labelledby="titol">
+      <div class="wrap grid hero-grid">
+        <div class="hero-main">
+        <p class="label hero-kicker"><span class="tc" aria-hidden="true">[0:00]</span> Audiodescripció automàtica en català</p>
+        <h1 id="titol" class="hero-title">El que es veu, també s'ha de poder escoltar.</h1>
+        <div class="hero-copy">
+          <p class="lede">Descriu escolta el vídeo, troba els silencis entre diàlegs i hi posa en veu el que passa a la imatge.</p>
+          <p class="prose">És per a persones cegues o amb baixa visió, i per a qui fa vídeos i no té hores per descriure'ls a mà. Tot en català, amb models del projecte AINA.</p>
+          <p class="hero-actions">
+            <a class="btn btn-primary" href="#prova">Prova-ho amb un exemple</a>
+            <a class="link-arrow" href="/estudi">Sóc creador de contingut</a>
+          </p>
         </div>
-        <div id="center-flash" class="center-flash" aria-hidden="true"><svg><use href="#i-play"/></svg></div>
+        </div>
+        <aside class="script-sample" aria-labelledby="exemple-titol">
+          <h2 id="exemple-titol" class="label">Com sona un guió d'AD</h2>
+          <ol class="sample-lines">
+            <li><span class="tc" aria-hidden="true">[0:03]</span><span class="visually-hidden">A 3 segons: </span> <span class="sample-text">Una cuina amb llum de matí. Un home posa la taula per a dos.</span></li>
+            <li><span class="tc" aria-hidden="true">[0:21]</span><span class="visually-hidden">A 21 segons: </span> <span class="sample-text">Tots dos surten molt elegants, amb gavardina i barret.</span></li>
+            <li><span class="tc" aria-hidden="true">[0:34]</span><span class="visually-hidden">A 34 segons: </span> <span class="sample-text">Ella obre la carta i es queda mirant-la sense dir res.</span></li>
+          </ol>
+          <p class="hint">Exemple escrit a mà per explicar el format.</p>
+        </aside>
+      </div>
 
-        <div class="chrome" id="chrome">
-          <div id="seek" class="seek" role="slider" tabindex="0" aria-label="Posició del vídeo"
-               aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" aria-valuetext="0:00">
-            <div class="seek-track">
-              <div id="seek-buffer" class="seek-buffer"></div>
-              <div id="seek-markers" class="seek-markers"></div>
-              <div id="seek-fill" class="seek-fill"></div>
-            </div>
-            <div id="seek-thumb" class="seek-thumb"></div>
-            <div id="seek-tip" class="seek-tip" aria-hidden="true" hidden>
-              <span id="seek-tip-title" class="seek-tip-title"></span>
-              <span id="seek-tip-time"></span>
-            </div>
+      <figure class="wrap wave" id="wave" aria-labelledby="wave-caption">
+        <svg id="wave-svg" class="wave-svg" viewBox="0 0 1200 140" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+        </svg>
+        <div id="wave-tcs" class="wave-tcs" aria-hidden="true"></div>
+        <figcaption id="wave-caption" class="wave-caption">
+          <span>Esquema visual d'un vídeo: cada barra és un instant. Quan algú parla, el traç puja; als silencis, és pla.</span>
+          <span id="wave-desc">Les descripcions (en vermell) entren als silencis.</span>
+        </figcaption>
+      </figure>
+    </section>
+
+    <section class="section" id="per-a-qui" aria-labelledby="per-a-qui-t">
+      <div class="wrap grid">
+        <h2 id="per-a-qui-t" class="label section-label"><span aria-hidden="true">01 · </span>Per a qui</h2>
+        <div class="section-body two-cols">
+          <div class="prose">
+            <h3>Si no hi veus, o hi veus poc</h3>
+            <p>En un vídeo passen moltes coses que ningú no diu: qui entra a l'habitació, què posa al cartell, què fa la cara d'algú quan l'altre calla. Sense descripció, tot això no t'arriba.</p>
+            <p>Descriu ho posa en veu, en català, sense trepitjar el diàleg.</p>
           </div>
+          <div class="prose">
+            <h3>Si fas vídeos</h3>
+            <p>Descriure un vídeo a mà són hores de feina i gairebé ningú no ho fa. Descriu et dona un primer esborrany que pots escoltar, corregir i descarregar: el vídeo amb la veu mesclada, el text en WebVTT o només la pista de veu.</p>
+            <p><a class="link-arrow" href="/estudi">Obre l'estudi</a></p>
+          </div>
+        </div>
+      </div>
+    </section>
 
-          <div class="bar">
-            <div class="bar-left">
-              <button id="play-btn" type="button" class="icon-btn" aria-label="Reprodueix (K)">
-                <svg><use href="#i-play"/></svg>
-              </button>
-              <button id="prev-ad" type="button" class="icon-btn" aria-label="Descripció anterior">
-                <svg><use href="#i-prev"/></svg>
-              </button>
-              <button id="next-ad" type="button" class="icon-btn" aria-label="Descripció següent">
-                <svg><use href="#i-next"/></svg>
-              </button>
-              <div class="volume">
-                <button id="mute-btn" type="button" class="icon-btn" aria-label="Silencia (M)">
-                  <svg><use href="#i-vol"/></svg>
-                </button>
-                <input id="volume" type="range" min="0" max="1" step="0.05" value="1"
-                       aria-label="Volum del vídeo">
+    <section class="section" id="com-funciona" aria-labelledby="com-t">
+      <div class="wrap grid">
+        <h2 id="com-t" class="label section-label"><span aria-hidden="true">02 · </span>Com funciona</h2>
+        <div class="section-body">
+          <ol class="steps">
+            <li>
+              <span class="tc step-n" aria-hidden="true">[01]</span>
+              <div class="prose">
+                <h3>Entendre la història</h3>
+                <p>Gemini mira el vídeo sencer i en treu un resum, on passa i els moments que no es poden perdre. ALIA redacta les frases en català, amb els noms dels personatges si els coneixem.</p>
+                <p class="models mono">Gemini · ALIA</p>
               </div>
-              <span class="time" aria-hidden="true"><span id="time-cur">0:00</span> / <span id="time-dur">0:00</span></span>
-              <span id="chapter" class="chapter" aria-hidden="true"></span>
+            </li>
+            <li>
+              <span class="tc step-n" aria-hidden="true">[02]</span>
+              <div class="prose">
+                <h3>Trobar els silencis</h3>
+                <p>Un detector de veu marca on parla la gent. Whisper en català transcriu el diàleg perquè la descripció no repeteixi el que ja s'ha dit, i CatDecide valora si val la pena dir-ho.</p>
+                <p class="models mono">Whisper · CatDecide</p>
+              </div>
+            </li>
+            <li>
+              <span class="tc step-n" aria-hidden="true">[03]</span>
+              <div class="prose">
+                <h3>Posar-hi veu</h3>
+                <p>Matxa llegeix la frase. Si cap en un silenci, el so del vídeo baixa i la veu entra: això és l'atenuació. Si no hi cap i és important, el vídeo s'atura un moment: això és la pausa.</p>
+                <p class="models mono">Matxa</p>
+              </div>
+            </li>
+          </ol>
+          <p class="credits mono">Models oberts del projecte AINA: ALIA, CatDecide, Matxa i Whisper en català. Gemini, de Google, per mirar la imatge.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="prova" aria-labelledby="prova-t">
+      <div class="wrap grid">
+        <h2 id="prova-t" class="label section-label"><span aria-hidden="true">03 · </span>Prova-ho</h2>
+        <div class="section-body">
+          <p class="lede">Tria un vídeo. Descriu comença a descriure'l i el reprodueix tan aviat com pot: no cal esperar que acabi.</p>
+
+          <div class="demo">
+            <div class="demo-pick">
+              <fieldset class="choices">
+                <legend class="label">Vídeos d'exemple (tria'n un)</legend>
+                <div id="video-choices" class="choice-list"><p class="muted">Carregant la llista…</p></div>
+              </fieldset>
+              <button id="process-btn" type="button" class="btn btn-primary">Genera l'audiodescripció</button>
+              <div id="process-status" class="process-status" hidden>
+                <span class="spinner" id="process-progress" aria-hidden="true"></span>
+                <span id="process-text"></span>
+              </div>
             </div>
 
-            <div class="bar-right">
-              <button id="replay-btn" type="button" class="icon-btn" aria-label="Repeteix l'última descripció (R)">
-                <svg><use href="#i-replay"/></svg>
-              </button>
-              <button id="ad-toggle" type="button" class="icon-btn ad-btn" aria-pressed="true"
-                      aria-label="Audiodescripció (D)">
-                <span class="ad-badge" aria-hidden="true">AD</span>
-              </button>
-              <button id="extended-toggle" type="button" class="icon-btn toggle-btn" aria-pressed="false"
-                      aria-label="Mode estès (E)" aria-describedby="extended-help">
-                <svg><use href="#i-ext"/></svg>
-              </button>
-              <label class="ad-vol" title="Volum de la descripció">
-                <span class="visually-hidden">Volum de la descripció</span>
-                <span class="ad-vol-label" aria-hidden="true">Veu</span>
-                <input id="ad-volume" type="range" min="0" max="1" step="0.05" value="1">
-              </label>
-              <button id="full-btn" type="button" class="icon-btn" aria-label="Pantalla completa (F)">
-                <svg><use href="#i-full"/></svg>
-              </button>
+            <div class="demo-player">
+              <div data-player-mount data-extended-toggle="true"></div>
+              <div id="prep" class="prep" hidden>
+                <progress id="prep-bar" max="1" value="0" aria-label="Descripcions llestes per començar"></progress>
+                <span id="prep-text" class="prep-text"></span>
+                <button id="start-now" type="button" class="btn btn-small">Reprodueix ara</button>
+              </div>
+              <p id="player-status" class="player-status"></p>
+              <h3 id="video-title" class="demo-title">Pa negre (tràiler)</h3>
+              <p class="mono muted"><span id="video-meta">0:00</span> · <span id="chip-mode">Atenuació automàtica</span> · <span id="chip-count">Sense descripcions</span></p>
+              <p id="video-desc" class="prose muted"></p>
             </div>
           </div>
+
+          <div class="demo-script">
+            <h3 id="segments-title" class="label">Descripcions <span id="segments-count" class="tc"></span></h3>
+            <p id="segments-empty" class="muted">Prem «Genera l'audiodescripció» i aquí apareixeran, amb l'instant en què es diuen.</p>
+            <ol id="segments-list" class="script" aria-labelledby="segments-title"></ol>
+          </div>
+
+          <h3 id="keys-title" class="label keys-title">Dreceres de teclat</h3>
+          <p class="hint">Funcionen quan el focus és dins del reproductor (prem Tab fins que hi arribis) o a la pàgina sense cap camp enfocat. No actuen mai mentre escrius en un camp de text.</p>
+          <ul id="shortcuts-help" class="shortcuts" aria-labelledby="keys-title">
+            <li><kbd>K</kbd> o <kbd>Espai</kbd> reprodueix / pausa</li>
+            <li><kbd>D</kbd> activa o desactiva l'AD</li>
+            <li><kbd>E</kbd> pausa en cada descripció</li>
+            <li><kbd>R</kbd> repeteix l'última</li>
+            <li><kbd>J</kbd> <kbd>L</kbd> ±5 segons</li>
+            <li><kbd>M</kbd> silencia</li>
+            <li><kbd>F</kbd> pantalla completa</li>
+          </ul>
+          <p><a class="link-arrow" href="/accessibilitat">Accessibilitat i consells per a lectors de pantalla</a></p>
         </div>
-        <span id="extended-help" class="visually-hidden">
-          Quan és actiu, el vídeo es pausa durant cada descripció i es reprèn sol.
-          Quan no ho és, cada descripció fa servir el mode que indica el manifest.
-        </span>
-      </section>
-
-      <div id="prep" class="prep" hidden>
-        <progress id="prep-bar" max="1" value="0" aria-label="Descripcions llestes per començar"></progress>
-        <span id="prep-text" class="prep-text"></span>
-        <button id="start-now" type="button" class="pill">Reprodueix ara</button>
       </div>
+    </section>
 
-      <h1 id="video-title" class="video-title">Pa negre (tràiler)</h1>
-      <div class="meta-row">
-        <div class="meta-actions">
-          <span class="chip" id="chip-mode">Atenuació automàtica</span>
-          <span class="chip" id="chip-count">Sense descripcions</span>
+    <section class="section" id="limits" aria-labelledby="limits-t">
+      <div class="wrap grid">
+        <h2 id="limits-t" class="label section-label"><span aria-hidden="true">04 · </span>Què cal saber</h2>
+        <div class="section-body prose">
+          <p>Una audiodescripció automàtica pot equivocar-se. Descriu diu el que veu, no ho interpreta, i marca com a «per revisar» les frases de què no n'està segur.</p>
+          <p>No substitueix un audiodescriptor professional. Per això l'estudi deixa escoltar cada frase, canviar-la, moure-la o esborrar-la abans de publicar.</p>
         </div>
       </div>
+    </section>
 
-      <section class="about" aria-labelledby="about-title">
-        <h2 id="about-title" class="about-head"><span id="video-meta">0:00</span> · Català</h2>
-        <p id="video-desc" class="about-text"></p>
-        <p id="player-status" class="player-status" role="status" aria-live="polite"></p>
-        <h3 class="about-sub">Dreceres de teclat</h3>
-        <ul id="shortcuts-help" class="shortcuts">
-          <li><kbd>D</kbd> audiodescripció</li>
-          <li><kbd>E</kbd> mode estès</li>
-          <li><kbd>K</kbd> o <kbd>Espai</kbd> reprodueix / pausa</li>
-          <li><kbd>J</kbd> / <kbd>L</kbd> ±5 segons</li>
-          <li><kbd>R</kbd> repeteix la descripció</li>
-          <li><kbd>M</kbd> silencia</li>
-          <li><kbd>F</kbd> pantalla completa</li>
-        </ul>
-      </section>
-    </div>
-
-    <aside class="secondary" aria-labelledby="segments-title">
-      <div class="panel">
-        <div class="panel-head">
-          <h2 id="segments-title">Descripcions <span id="segments-count" class="count"></span></h2>
-          <span class="panel-sub">Toca una descripció per anar-hi</span>
-        </div>
-        <p id="segments-empty" class="panel-empty">
-          Prem «Genera l'audiodescripció» per crear les descripcions d'aquest vídeo.
-        </p>
-        <ol id="segments-list" class="segments-list"></ol>
+    <section class="closing" aria-labelledby="final-t">
+      <div class="wrap grid">
+        <h2 id="final-t" class="closing-title">Fas vídeos? Descriu-los tu.</h2>
+        <p class="closing-actions"><a class="btn btn-primary" href="/estudi">Obre l'estudi</a></p>
       </div>
-    </aside>
+    </section>
   </main>
 
-  <audio id="ad-audio" preload="auto"></audio>
+  <footer class="foot">
+    <div class="wrap foot-inner mono">
+      <span>Descriu · AINA Hack 2026</span>
+      <a href="/accessibilitat">Accessibilitat i dreceres de teclat</a>
+      <span>Tot el web funciona sense serveis externs: sense tipografies, scripts ni imatges de tercers.</span>
+    </div>
+  </footer>
+
+  <script src="a11y.js"></script>
+  <script src="playerui.js"></script>
   <script src="startbuffer.js"></script>
   <script src="stream.js"></script>
   <script src="player.js"></script>
+  <script src="landing.js"></script>
 </body>
 </html>

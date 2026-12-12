@@ -15,22 +15,36 @@ from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import cache, stream
+from . import cache, config, paths, stream, studio_api
 from .config import settings
 from .pipeline.orchestrator import process
 from .schemas import Manifest
 
 log = logging.getLogger("descriu.api")
 _ID_RE = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._-]*$")
+UPLOAD_OVERHEAD_BYTES = 256 * 1024  # cabeceras y campos del multipart
 
 app = FastAPI(title="Descriu", version="0.1.0", description="Audiodescripción en catalán con AINA")
 
 # El reproductor puede servirse desde otro puerto durante el desarrollo.
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+
+@app.middleware("http")
+async def limit_upload_size(request, call_next):
+    """Rechaza la subida del estudio antes de leerla entera si declara más de lo permitido."""
+    if request.method == "POST" and request.url.path == "/studio/upload":
+        declared = request.headers.get("content-length")
+        if declared is None or not declared.isdigit():
+            return JSONResponse({"detail": "Falta la mida de la pujada."}, status_code=411)
+        if int(declared) > settings.upload_max_bytes + UPLOAD_OVERHEAD_BYTES:
+            return JSONResponse({"detail": f"El vídeo supera el límit de {settings.upload_max_mb:g} MB."},
+                                status_code=413)
+    return await call_next(request)
 
 
 @app.get("/health")
@@ -50,13 +64,13 @@ def health() -> dict:
 
 
 def uploads_dir() -> Path:
-    return settings.cache_dir / "uploads"
+    return paths.uploads_dir()
 
 
 def find_video(video_id: str) -> Path:
     """Ruta del vídeo de demo o subido; 404 si el id no es válido o no existe."""
     if _ID_RE.match(video_id) and ".." not in video_id:
-        for d in (settings.videos_dir, uploads_dir()):
+        for d in (config.settings.videos_dir, uploads_dir()):
             path = d / f"{video_id}.mp4"
             if path.is_file():
                 return path
@@ -109,8 +123,21 @@ def media_video(video_id: str) -> FileResponse:
     return FileResponse(find_video(video_id), media_type="video/mp4")
 
 
-# WebSocket de streaming (fase 2): antes de los montajes, o el de "/" lo taparía.
+# WebSocket de streaming (fase 2) y estudio de creadores: antes de los montajes, o el de "/" los taparía.
 app.include_router(stream.router)
+app.include_router(studio_api.router)
+
+
+@app.get("/estudi", include_in_schema=False)
+def studio_page() -> FileResponse:
+    """Página del estudio (HTML estático sin build)."""
+    return FileResponse(settings.frontend_dir / "estudi.html", media_type="text/html")
+
+@app.get("/accessibilitat", include_in_schema=False)
+def accessibility_page() -> FileResponse:
+    """Página de accesibilidad: atajos de teclado y consejos para lectores de pantalla."""
+    return FileResponse(settings.frontend_dir / "accessibilitat.html", media_type="text/html")
+
 
 # Audios y vídeos generados (T14 decide la estructura dentro de la caché).
 settings.cache_dir.mkdir(parents=True, exist_ok=True)

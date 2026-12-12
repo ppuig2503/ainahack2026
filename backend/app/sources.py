@@ -111,6 +111,8 @@ async def _resolve_local(id: str) -> VideoInfo:
     if not _LOCAL_ID_RE.match(id) or ".." in id:
         raise VideoUnavailable(f"id local no válido: {id!r}")
     path = settings.videos_dir / f"{id}.mp4"
+    if not path.is_file():  # vídeo subido en el estudio
+        path = settings.cache_dir / "uploads" / f"{id}.mp4"
     if not path.is_file():
         raise VideoUnavailable(f"no existe {path}")
     try:

@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="ca">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Estudi · Descriu</title>
+  <meta name="color-scheme" content="light dark">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/player.css">
+  <link rel="stylesheet" href="/css/studio.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Salta al contingut</a>
+
+  <header class="top">
+    <div class="wrap top-inner">
+      <a class="brand" href="/"><span class="tc" aria-hidden="true">[AD]</span> Descriu<span class="visually-hidden"> (inici)</span></a>
+      <nav aria-label="Principal" class="top-nav">
+        <a href="/">Inici</a>
+        <a href="/estudi" aria-current="page">Estudi</a>
+        <a href="/accessibilitat">Accessibilitat</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <!-- 1 · Començar -->
+    <section id="view-start" class="wrap grid view" aria-labelledby="start-t">
+      <div class="view-intro">
+        <p class="label"><span class="tc" aria-hidden="true">[0:00]</span> Estudi per a creadors</p>
+        <h1 id="start-t" class="studio-title">Puja el vídeo. Revisa el guió.</h1>
+        <p class="lede">Descriu en fa un primer esborrany d'audiodescripció. Tu l'escoltes, el corregeixes i te'l descarregues.</p>
+      </div>
+
+      <form id="upload-form" class="upload-form" novalidate aria-labelledby="start-t">
+        <p class="hint">Els camps marcats com a «obligatori» cal omplir-los; els altres són opcionals.</p>
+        <div class="step field">
+          <label for="file" class="step-title"><span class="tc" aria-hidden="true">[1]</span> El vídeo <span class="hint">(obligatori)</span></label>
+          <div id="drop" class="drop">
+            <span class="drop-main" aria-hidden="true">Arrossega aquí el vídeo, o <u>tria un fitxer</u></span>
+            <span id="limits" class="hint">MP4, MOV o WebM.</span>
+            <input id="file" name="file" type="file" required aria-required="true" aria-describedby="limits file-name file-error"
+                   accept=".mp4,.mov,.webm,video/mp4,video/quicktime,video/webm">
+          </div>
+          <p id="file-name" class="mono muted">Cap fitxer triat.</p>
+          <p id="file-error" class="form-error" role="alert" hidden></p>
+        </div>
+
+        <div class="step field">
+          <label for="context"><span class="tc" aria-hidden="true">[2]</span> De què va <span class="hint">(opcional)</span></label>
+          <textarea id="context" name="context" rows="5" maxlength="2000"
+                    aria-describedby="context-hint context-count"></textarea>
+          <p id="context-hint" class="hint">Qui hi surt i on passa. Si escrius «Personatges: Pau (el nen), Maria», Descriu farà servir aquests noms a les frases.</p>
+          <p id="context-count" class="hint"></p>
+        </div>
+
+        <fieldset class="step">
+          <legend><span class="tc" aria-hidden="true">[3]</span> Quanta descripció vols? <span class="hint">(en tries una)</span></legend>
+          <div class="profiles">
+            <div class="choice"><input type="radio" id="profile-brief" name="profile" value="brief" aria-describedby="profile-brief-desc">
+              <label for="profile-brief">Breu</label>
+              <span id="profile-brief-desc" class="choice-desc" data-profile-desc="brief">Només atenua el so del vídeo, mai el pausa. Descriu només el que és important.</span></div>
+            <div class="choice"><input type="radio" id="profile-extended" name="profile" value="extended" checked aria-describedby="profile-extended-desc">
+              <label for="profile-extended">Extensa</label>
+              <span id="profile-extended-desc" class="choice-desc" data-profile-desc="extended">Pot pausar el vídeo, també per a frases curtes. Descriu més coses.</span></div>
+          </div>
+        </fieldset>
+
+        <p id="form-error" class="form-error" tabindex="-1" hidden></p>
+        <div class="submit-row">
+          <button id="go" type="submit" class="btn btn-primary" aria-disabled="true" aria-describedby="go-reason">Descriu</button>
+          <p id="go-reason" class="hint">Tria un vídeo per continuar.</p>
+        </div>
+      </form>
+
+      <aside id="projects" class="projects" aria-labelledby="projects-t" hidden>
+        <h2 id="projects-t" class="label">Els teus vídeos</h2>
+        <ul id="projects-list"></ul>
+      </aside>
+    </section>
+
+    <!-- 2 · Treballant -->
+    <section id="view-working" class="wrap view working" aria-labelledby="work-title" hidden>
+      <p class="label"><span class="tc" aria-hidden="true">[…]</span> En marxa</p>
+      <h1 id="work-title" class="studio-title">Descrivint el vídeo</h1>
+      <progress id="work-bar" max="1" value="0" aria-labelledby="work-title" aria-describedby="work-text"></progress>
+      <p id="work-text" class="mono"></p>
+      <p id="work-error" class="form-error" tabindex="-1" hidden></p>
+      <p>
+        <button id="work-cancel" type="button" class="btn">Cancel·la</button>
+        <button id="work-retry" type="button" class="btn btn-primary" hidden>Torna-ho a provar</button>
+      </p>
+    </section>
+
+    <!-- 3 · Editor -->
+    <section id="view-editor" class="wrap view editor" aria-labelledby="editor-title" hidden>
+      <header class="editor-head">
+        <div>
+          <p class="label"><span class="tc" aria-hidden="true">[AD]</span> Editor · perfil <span id="editor-profile"></span></p>
+          <h1 id="editor-title" class="editor-name">Vídeo</h1>
+        </div>
+        <div class="editor-tools">
+          <span id="save-state" class="mono save-state" data-state="saved">Desat</span>
+          <button id="undo-btn" type="button" class="btn btn-small" aria-disabled="true" aria-keyshortcuts="Control+Z Meta+Z">Desfés</button>
+          <button id="restore-btn" type="button" class="btn btn-small" hidden>Restaura l'original</button>
+        </div>
+      </header>
+
+      <div class="editor-grid">
+        <div class="editor-main">
+          <div data-player-mount data-extended-toggle="false"></div>
+          <p id="player-status" class="player-status" aria-hidden="true"></p>
+          <p id="editor-status" class="hint note"></p>
+
+          <div class="timeline-block">
+            <div class="tl-bar">
+              <h2 class="label" id="tl-title">Línia de temps</h2>
+              <span class="tl-zoom">
+                <button id="zoom-out" type="button" class="btn btn-small" aria-label="Allunya la línia de temps"><span aria-hidden="true">−</span></button>
+                <button id="zoom-in" type="button" class="btn btn-small" aria-label="Apropa la línia de temps"><span aria-hidden="true">+</span></button>
+              </span>
+            </div>
+            <div id="timeline" class="tl" role="group" aria-labelledby="tl-title" aria-describedby="tl-help">
+              <div class="tl-labels" aria-hidden="true"><span>Diàleg</span><span>AD</span></div>
+              <div class="tl-scroll">
+                <div class="tl-inner">
+                  <div class="tl-ruler" aria-hidden="true"></div>
+                  <div class="tl-speech" aria-hidden="true"></div>
+                  <ol class="tl-ads" aria-label="Descripcions en ordre de temps"></ol>
+                  <div class="tl-playhead" aria-hidden="true"></div>
+                </div>
+              </div>
+            </div>
+            <p id="tl-help" class="hint">Amb el focus a la línia de temps: <kbd>←</kbd> <kbd>→</kbd> canvien de descripció; <kbd>Intro</kbd> l'obre per editar-la; <kbd>Alt</kbd> + fletxes la mou 0,1 s (amb <kbd>Maj</kbd>, 1 s); <kbd>Supr</kbd> l'esborra (es pot desfer); <kbd>P</kbd> va a la descripció més propera al cursor del vídeo. A l'editor, <kbd>Esc</kbd> torna a la línia de temps. Els blocs de pausa porten una <strong>P</strong>; els avisos es descriuen en text.</p>
+          </div>
+        </div>
+
+        <aside class="editor-side" aria-labelledby="seg-title">
+          <h2 id="seg-title" class="label">Descripcions <span id="seg-count" class="tc"></span> <span id="warn-summary" class="warn-summary"></span></h2>
+
+          <form id="new-form" class="new-form" novalidate aria-labelledby="new-title">
+            <h3 id="new-title" class="new-title">Afegeix una descripció</h3>
+            <div class="field">
+              <label for="new-text">Text de la nova descripció</label>
+              <textarea id="new-text" rows="2" maxlength="400" aria-describedby="new-hint new-error"></textarea>
+              <p id="new-hint" class="hint">Es col·loca al punt on és ara el vídeo. <kbd>Ctrl</kbd> + <kbd>Intro</kbd> l'afegeix.</p>
+            </div>
+            <fieldset class="new-mode">
+              <legend class="visually-hidden">Com s'insereix</legend>
+              <div class="choice mini"><input type="radio" id="new-mode-duck" name="new-mode" value="duck" checked aria-describedby="new-mode-duck-d"><label for="new-mode-duck">Atenuació</label><span id="new-mode-duck-d" class="visually-hidden">El so del vídeo baixa mentre sona la veu.</span></div>
+              <div class="choice mini"><input type="radio" id="new-mode-pause" name="new-mode" value="pause" aria-describedby="new-mode-pause-d"><label for="new-mode-pause">Pausa</label><span id="new-mode-pause-d" class="visually-hidden">El vídeo s'atura mentre sona la veu.</span></div>
+            </fieldset>
+            <p id="new-error" class="form-error" role="alert"></p>
+            <button id="new-add" type="submit" class="btn btn-small">Afegeix a 0:00</button>
+          </form>
+
+          <p id="seg-empty" class="muted" hidden>Encara no hi ha cap descripció. Afegeix-ne una on vulguis.</p>
+          <ol id="seg-list" class="seg-list" aria-labelledby="seg-title"></ol>
+        </aside>
+      </div>
+
+      <section class="downloads" aria-labelledby="dl-title">
+        <h2 id="dl-title" class="label">Descarrega</h2>
+        <ul class="dl-list">
+          <li>
+            <div><strong>Vídeo MP4 amb audiodescripció</strong>
+              <p id="dl-mp4-d" class="hint">El so original baixa al 25 % sota cada descripció atenuada; en les pauses el fotograma es congela. Inclou l'àudio original com a segona pista.</p></div>
+            <button type="button" class="btn" data-export="mp4" aria-describedby="dl-mp4-d">Genera l'MP4</button>
+            <p id="dl-mp4-out" class="dl-out"></p>
+          </li>
+          <li>
+            <div><strong>Text WebVTT</strong>
+              <p id="dl-vtt-d" class="hint">Les descripcions amb el seu temps, com a pista «descriptions» per a reproductors.</p></div>
+            <button type="button" class="btn" data-export="vtt" aria-describedby="dl-vtt-d">Genera el WebVTT</button>
+            <p id="dl-vtt-out" class="dl-out"></p>
+          </li>
+          <li>
+            <div><strong>Pista de veu</strong>
+              <p id="dl-audio-d" class="hint">Només la veu de les descripcions, alineada amb el vídeo original. Les pauses no es poden representar en una pista d'àudio: la veu d'una pausa se situa al seu inici i pot trepitjar el diàleg.</p>
+              <fieldset class="fmt"><legend class="visually-hidden">Format de la pista de veu</legend>
+                <label><input type="radio" name="audio-format" value="wav" checked> WAV</label>
+                <label><input type="radio" name="audio-format" value="mp3"> MP3</label>
+              </fieldset></div>
+            <button type="button" class="btn" data-export="audio" aria-describedby="dl-audio-d">Genera la pista</button>
+            <p id="dl-audio-out" class="dl-out"></p>
+          </li>
+          <li>
+            <div><strong>Manifest JSON</strong>
+              <p id="dl-json-d" class="hint">Les descripcions editades, per fer-les servir en altres eines.</p></div>
+            <button type="button" class="btn" data-export="json" aria-describedby="dl-json-d">Genera el JSON</button>
+            <p id="dl-json-out" class="dl-out"></p>
+          </li>
+        </ul>
+      </section>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="wrap foot-inner mono">
+      <span>Descriu · AINA Hack 2026</span>
+      <span>Les edicions es desen al servidor, a part del que genera el motor.</span>
+      <a href="/accessibilitat">Accessibilitat i dreceres de teclat</a>
+    </div>
+  </footer>
+
+  <script src="/a11y.js"></script>
+  <script src="/playerui.js"></script>
+  <script src="/player.js"></script>
+  <script src="/stream.js"></script>
+  <script src="/editlogic.js"></script>
+  <script src="/studioapi.js"></script>
+  <script src="/timeline.js"></script>
+  <script src="/editor.js"></script>
+  <script src="/studio.js"></script>
+</body>
+</html>

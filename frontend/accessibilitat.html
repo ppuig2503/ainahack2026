@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="ca">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Accessibilitat i dreceres de teclat · Descriu</title>
+  <meta name="description" content="Com fer servir Descriu amb teclat i lector de pantalla: dreceres del reproductor i de l'editor, i consells per a VoiceOver, NVDA, JAWS i TalkBack.">
+  <meta name="color-scheme" content="light dark">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/landing.css">
+  <link rel="stylesheet" href="/css/studio.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Salta al contingut</a>
+
+  <header class="top">
+    <div class="wrap top-inner">
+      <a class="brand" href="/"><span class="tc" aria-hidden="true">[AD]</span> Descriu<span class="visually-hidden"> (inici)</span></a>
+      <nav aria-label="Principal" class="top-nav">
+        <a href="/">Inici</a>
+        <a href="/estudi">Estudi</a>
+        <a href="/accessibilitat" aria-current="page">Accessibilitat</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <div class="wrap view prose">
+      <h1 class="studio-title" style="max-width: 24ch">Accessibilitat i dreceres de teclat</h1>
+      <p class="lede">Descriu és una eina d'audiodescripció: pensem que la fareu servir sobretot persones cegues o amb baixa visió. Tot el web funciona amb teclat i amb lector de pantalla (VoiceOver, NVDA, JAWS, TalkBack).</p>
+
+      <h2>Com sona l'audiodescripció</h2>
+      <p>La veu de l'audiodescripció sona pel vídeo mateix: el lector de pantalla <strong>no</strong> la repeteix, perquè xocaria amb ella. Si vols llegir el text de cada descripció (per exemple amb una línia braille), activa «Llegeix les descripcions amb el lector de pantalla» sota el reproductor. Està desactivat per defecte.</p>
+      <p>Si el lector de pantalla et molesta mentre escoltes el vídeo, pausa'l amb la tecla Control (NVDA, JAWS, VoiceOver) o baixa'n el volum. El «mode estès» pausa el vídeo a cada descripció, i va bé per no barrejar la veu del lector amb el diàleg.</p>
+
+      <h2 id="dreceres-reproductor">Dreceres del reproductor</h2>
+      <p>Funcionen quan el focus és dins del reproductor (prem Tab fins que hi arribis) o a la pàgina sense cap camp enfocat. Mai no actuen mentre escrius en un camp de text, i no s'activen amb Maj, per no xocar amb la navegació per lletres del lector de pantalla.</p>
+      <ul class="shortcuts-list">
+        <li><kbd>K</kbd> o <kbd>Espai</kbd>: reprodueix o pausa.</li>
+        <li><kbd>J</kbd> i <kbd>L</kbd>: retrocedeix o avança 5 segons.</li>
+        <li><kbd>D</kbd>: activa o desactiva l'audiodescripció.</li>
+        <li><kbd>E</kbd>: mode estès (només a la pàgina d'inici): pausa el vídeo a cada descripció.</li>
+        <li><kbd>R</kbd>: repeteix l'última descripció.</li>
+        <li><kbd>M</kbd>: silencia o activa el so.</li>
+        <li><kbd>F</kbd>: pantalla completa.</li>
+        <li>Barra de posició: <kbd>←</kbd> <kbd>→</kbd> 5 segons, <kbd>Re Pàg</kbd> <kbd>Av Pàg</kbd> 10 segons, <kbd>Inici</kbd> i <kbd>Fi</kbd> principi i final. El lector diu la posició, per exemple «1 minut 5 segons de 2 minuts 20 segons».</li>
+      </ul>
+
+      <h2 id="dreceres-editor">Dreceres de l'editor (estudi)</h2>
+      <ul class="shortcuts-list">
+        <li>Línia de temps: <kbd>Tab</kbd> hi entra; <kbd>←</kbd> <kbd>→</kbd> canvien de descripció; <kbd>Inici</kbd> i <kbd>Fi</kbd> van a la primera i l'última.</li>
+        <li><kbd>Intro</kbd> sobre una descripció l'obre per editar-la i porta el focus al text. <kbd>Esc</kbd> torna a la línia de temps.</li>
+        <li><kbd>Alt</kbd> + <kbd>←</kbd> o <kbd>→</kbd>: mou la descripció 0,1 segons; amb <kbd>Maj</kbd>, 1 segon.</li>
+        <li><kbd>P</kbd>: porta el focus a la descripció més propera a la posició del vídeo.</li>
+        <li><kbd>Supr</kbd>: esborra la descripció. Es pot desfer amb el botó «Desfés» o amb <kbd>Control</kbd> + <kbd>Z</kbd> (⌘ + Z al Mac).</li>
+        <li>En un camp de text: <kbd>Control</kbd> + <kbd>Intro</kbd> aplica el text i en torna a sintetitzar la veu. Al camp de nova descripció, afegeix la descripció.</li>
+        <li>Els avisos (per exemple «trepitja diàleg») sempre s'escriuen en text, no només amb colors o marques.</li>
+      </ul>
+
+      <h2>Consells per a lectors de pantalla</h2>
+      <h3>VoiceOver (Mac i iPhone)</h3>
+      <p>Al Mac, fes servir el rotor (VO + U) per anar per encapçalaments, punts de referència i formularis. A l'iPhone, gira el rotor amb dos dits i llisca amunt o avall. Els botons del reproductor diuen el seu estat («activat»/«desactivat»).</p>
+      <h3>NVDA i JAWS (Windows)</h3>
+      <p>Al mode de navegació, <kbd>H</kbd> salta d'encapçalament en encapçalament, <kbd>D</kbd> de punt de referència i <kbd>F</kbd> de camp de formulari. Quan el focus és al reproductor, canvia al mode de formulari (<kbd>Insert</kbd> + <kbd>Espai</kbd> a NVDA) perquè les dreceres d'una lletra arribin a la pàgina.</p>
+      <h3>TalkBack (Android)</h3>
+      <p>Explora amb un dit o llisca a dreta i esquerra. Els controls de volum són sempre visibles a les pantalles tàctils. Els botons tenen un tamany tàctil gran.</p>
+
+      <h2>Pujar un vídeo a l'estudi</h2>
+      <p>El camp «El vídeo» és un camp de fitxer normal: prem <kbd>Intro</kbd> o <kbd>Espai</kbd> per obrir el selector de fitxers del sistema. En triar-lo, el lector diu el nom, la mida i la durada. El botó «Descriu» s'activa quan hi ha un vídeo triat; si el prems abans, t'ho diu i et porta al camp.</p>
+      <p>Durant el procés, el lector anuncia l'inici, cada 25 % i el final, no cada canvi. Els errors s'anuncien de seguida.</p>
+
+      <h2>Baixades</h2>
+      <p>Quan una exportació està llesta, el focus va a l'enllaç de descàrrega i el lector t'ho diu; prem <kbd>Intro</kbd> per descarregar-la. La pista de veu no pot representar les pauses del vídeo: la veu d'una pausa se situa al seu inici i pot trepitjar el diàleg. L'MP4 sí que congela el fotograma durant les pauses.</p>
+
+      <h2>Alguna cosa no funciona?</h2>
+      <p>Si trobes una barrera d'accessibilitat, explica-ho a l'equip del projecte: volem arreglar-la.</p>
+    </div>
+  </main>
+
+  <footer class="foot">
+    <div class="wrap foot-inner mono">
+      <span>Descriu · AINA Hack 2026</span>
+      <a href="/">Torna a l'inici</a>
+    </div>
+  </footer>
+</body>
+</html>
