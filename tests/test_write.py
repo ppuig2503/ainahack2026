@@ -211,3 +211,52 @@ class TextWithoutContentTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OpeningFitTests(unittest.TestCase):
+    LONG = ("Un home amb jaqueta blava clara i camisa amb collarets fa un gest cap endavant mentre parla. "
+            "Un home amb una armilla blava clara i camisa amb collarets fa un gest cap endavant mentre parla.")
+
+    def test_dedupe_drops_near_identical_sentences(self):
+        out = write_mod.dedupe_sentences(self.LONG)
+        self.assertEqual(len(write_mod.split_sentences(out)), 1)
+
+    def test_fit_opening_respects_budget(self):
+        text = "Una cuina. " + self.LONG
+        with mock.patch.object(write_mod, "shorten", side_effect=lambda t, b: t):
+            out = write_mod.fit_opening(text, ["l'home de la camisa grisa"], 15)
+        self.assertLessEqual(write_mod.count_words(out), 15)
+        self.assertTrue(out.startswith("Una cuina."))
+
+    def test_fit_opening_fallback_place_plus_cast(self):
+        text = "Una cuina ampla amb molta llum. Un home amb jaqueta blava clara i camisa amb collarets parla molt."
+        with mock.patch.object(write_mod, "shorten", side_effect=lambda t, b: t):
+            out = write_mod.fit_opening(text, ["l'home de la camisa grisa"], 13)
+        self.assertEqual(out, "Una cuina ampla amb molta llum. L'home de la camisa grisa.")
+
+
+class CastLabelTests(unittest.TestCase):
+    CAST = ["l'home de la camisa grisa"]
+
+    def test_replaces_generic_man_mid_and_start(self):
+        self.assertEqual(write_mod.apply_cast_labels("Un home obre la porta.", self.CAST),
+                         "L'home de la camisa grisa obre la porta.")
+        self.assertEqual(write_mod.apply_cast_labels("A la cuina, un home seu.", self.CAST),
+                         "A la cuina, l'home de la camisa grisa seu.")
+
+    def test_ambiguous_or_other_gender_untouched(self):
+        two = self.CAST + ["l'home de la jaqueta blava"]
+        self.assertEqual(write_mod.apply_cast_labels("Un home seu.", two), "Un home seu.")
+        self.assertEqual(write_mod.apply_cast_labels("Una dona seu.", self.CAST), "Una dona seu.")
+        self.assertEqual(write_mod.apply_cast_labels("Un altre home seu.", self.CAST), "Un altre home seu.")
+
+    def test_prompt_puts_cast_first(self):
+        vis = VisionResult(description="A man sits")
+        dec = make_decision().model_copy(update={"cast": self.CAST})
+        user = write_mod.build_prompt(vis, dec, 10)[-1]["content"]
+        self.assertTrue(user.startswith("Personatges"))
+        self.assertIn("Exemple", user)
+
+    def test_generic_followed_by_description_untouched(self):
+        self.assertEqual(write_mod.apply_cast_labels("Un home amb jaqueta verda seu.", self.CAST),
+                         "Un home amb jaqueta verda seu.")

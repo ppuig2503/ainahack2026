@@ -15,6 +15,7 @@ import re
 
 from backend.app.clients import aina
 from backend.app.config import (
+    OPENING_DUPLICATE_OVERLAP,
     OPENING_MIN_SCENE_WORDS,
     OPENING_MIN_WORDS,
     PAUSE_MAX_WORDS,
@@ -51,8 +52,38 @@ CAST_RULE = (
     "Personatges ja presentats (etiquetes en català): {cast}. Si una persona de la descripció és "
     "una d'aquestes, usa EXACTAMENT la seva etiqueta; no diguis «un home» ni «una dona» si hi ha "
     "etiqueta. Si és una persona nova, fes servir una etiqueta curta pel seu aspecte "
-    "(p. ex. «l'home de la camisa grisa»)."
+    "(p. ex. «l'home de la camisa grisa»). Exemple: amb l'etiqueta «l'home de la camisa grisa», "
+    "escriu «L'home de la camisa grisa obre la porta.», no «Un home obre la porta.»."
 )
+
+GENERIC_PEOPLE = (
+    (re.compile(r"\b(?:home|noi|nen)\b", re.IGNORECASE),
+     re.compile(r"\b(?:un|el)\s+(?:home|noi|nen)\b(?!\s+(?:amb|de|d'|vestit|que)\b)", re.IGNORECASE)),
+    (re.compile(r"\b(?:dona|noia|nena)\b", re.IGNORECASE),
+     re.compile(r"\b(?:una|la)\s+(?:dona|noia|nena)\b(?!\s+(?:amb|de|d'|vestida|que)\b)", re.IGNORECASE)),
+)
+
+
+def _capitalize_first(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
+def _sub_generic(text: str, generic: re.Pattern, label: str) -> str:
+    """Sustituye la frase genérica por la etiqueta (con mayúscula al empezar frase)."""
+    def repl(m: re.Match) -> str:
+        before = text[:m.start()].rstrip()
+        return _capitalize_first(label) if not before or before[-1] in ".!?…" else label
+    return generic.sub(repl, text)
+
+
+def apply_cast_labels(text: str, cast: list[str]) -> str:
+    """Cambia «un home»/«una dona»… por la etiqueta del reparto, solo si es inequívoca
+    (exactamente una etiqueta del mismo género en el reparto)."""
+    for noun, generic in GENERIC_PEOPLE:
+        labels = [c for c in cast if noun.search(c)]
+        if len(labels) == 1:
+            text = _sub_generic(text, generic, labels[0])
+    return text
 
 
 def budget_words(gap: Gap, mode: str) -> int:
@@ -75,14 +106,16 @@ def clean(text: str) -> str:
     return first
 
 
-def _people_lines(vision: VisionResult, decision: Decision) -> str:
-    """Líneas de personajes (etiquetas conocidas y personas del fotograma) para el prompt."""
-    lines = ""
-    if vision.people:
-        lines += f"Persones rellevants ara (anglès): {'; '.join(vision.people)}\n"
-    if decision.cast:
-        lines += CAST_RULE.format(cast="; ".join(f"«{c}»" for c in decision.cast)) + "\n"
-    return lines
+def _cast_line(decision: Decision) -> str:
+    if not decision.cast:
+        return ""
+    return CAST_RULE.format(cast="; ".join(f"«{c}»" for c in decision.cast)) + "\n"
+
+
+def _people_lines(vision: VisionResult) -> str:
+    if not vision.people:
+        return ""
+    return f"Persones rellevants ara (anglès): {'; '.join(vision.people)}\n"
 
 
 def _scene_line(vision: VisionResult, decision: Decision) -> str:
@@ -98,8 +131,9 @@ def build_prompt(vision: VisionResult, decision: Decision,
     """Mensajes para ALIA (el texto en pantalla literal no pasa por aquí)."""
     target = max(1, budget_words - WRITE_WORD_MARGIN)
     user = (
+        f"{_cast_line(decision)}"
         f"Descripció de l'escena (en anglès): {vision.description}\n"
-        f"{_people_lines(vision, decision)}{_scene_line(vision, decision)}"
+        f"{_people_lines(vision)}{_scene_line(vision, decision)}"
         f"Escriu l'audiodescripció en català amb unes {target} paraules; "
         f"el màxim absolut és {budget_words} paraules. Usa només fets de la descripció."
     )
@@ -156,8 +190,9 @@ def _opening_prompt(vision: VisionResult, decision: Decision, budget_words: int,
                     strict: bool = False) -> list[dict]:
     target = max(1, budget_words - WRITE_WORD_MARGIN)
     user = (
+        f"{_cast_line(decision)}"
         f"Descripció de l'escena (en anglès): {vision.description}\n"
-        f"{_people_lines(vision, decision)}"
+        f"{_people_lines(vision)}"
         "Situa l'espectador. La PRIMERA frase és només el lloc on som (i l'hora del dia si es veu), "
         "p. ex. \"Una aula d'institut.\"; després, en una segona frase obligatòria, qui hi ha i què fa. "
         f"Escriu l'audiodescripció en català amb unes {target} paraules; "
@@ -185,6 +220,19 @@ def _opening_ok(scene: str) -> bool:
     return count_words(scene) >= OPENING_MIN_WORDS and len(split_sentences(scene)) >= 2
 
 
+def _translate_place(place: str) -> str:
+    """Lugar de la visión (inglés) como frase corta en catalán: «Una aula d'institut.»; vacío si no hay."""
+    if not place.strip():
+        return ""
+    raw = aina.chat(
+        [{"role": "system", "content": SYSTEM_PROMPT},
+         {"role": "user", "content": (
+             f"Tradueix al català aquest lloc com una frase nominal curta acabada en punt, "
+             f"p. ex. «Una aula d'institut.»: {place}")}],
+        temperature=0.0, max_tokens=WRITE_MAX_TOKENS)
+    return clean(raw)
+
+
 def _opening_from_vision(place: str, vision: VisionResult, budget_words: int) -> str:
     """Último recurso: lugar + primera frase de la descripción visual traducida, sin añadir nada."""
     sentences = split_sentences(vision.description)
@@ -201,6 +249,39 @@ def _opening_from_vision(place: str, vision: VisionResult, budget_words: int) ->
     return f"{place} {who}".strip() if who else place
 
 
+def dedupe_sentences(text: str) -> str:
+    """Quita frases casi idénticas (misma bolsa de palabras >= 70 % solapada)."""
+    kept: list[tuple[str, set[str]]] = []
+    for sentence in split_sentences(text):
+        words = set(re.findall(r"\w+", sentence.casefold()))
+        if any(words and len(words & w) / max(len(words), len(w)) >= OPENING_DUPLICATE_OVERLAP
+               for _, w in kept):
+            continue
+        kept.append((sentence, words))
+    return " ".join(s for s, _ in kept)
+
+
+def fit_opening(scene: str, cast: list[str], budget_words: int) -> str:
+    """Apertura dentro del presupuesto: sin repetidas, recorte por frases y, si no cabe, lugar + personaje."""
+    scene = dedupe_sentences(scene)
+    for _ in range(WRITE_MAX_SHORTEN_TRIES):
+        if count_words(scene) <= budget_words:
+            return scene
+        scene = dedupe_sentences(shorten(scene, budget_words))
+    if count_words(scene) <= budget_words:
+        return scene
+    cut = first_sentences_within(scene, budget_words)
+    if cut is None:
+        sentences = split_sentences(scene)
+        place = " ".join((sentences[0] if sentences else scene).split()[:budget_words])
+        cut = clean(place.rstrip(".!?…,"))
+    who = _capitalize_first(cast[0]) + "." if cast else ""
+    both = f"{cut} {who}".strip()
+    if len(split_sentences(cut)) == 1 and count_words(both) <= budget_words:
+        return both
+    return cut
+
+
 def _write_opening(vision: VisionResult, decision: Decision, budget_words: int) -> str:
     """Apertura: lugar + personas (+ texto en pantalla literal si cabe; si no, solo el texto)."""
     literal = ""
@@ -215,8 +296,12 @@ def _write_opening(vision: VisionResult, decision: Decision, budget_words: int) 
         scene = _opening_scene(vision, decision, budget_words, strict=True)
     if not _opening_ok(scene):
         sentences = split_sentences(scene)
-        place = sentences[0] if sentences else scene
-        scene = _opening_from_vision(place, vision, budget_words)
+        place = _translate_place(vision.place) or (sentences[0] if sentences else scene)
+        if decision.cast:  # lugar + personaje conocido: corto y sin que ALIA improvise
+            scene = f"{place} {_capitalize_first(decision.cast[-1])}."
+        else:
+            scene = _opening_from_vision(place, vision, budget_words)
+    scene = apply_cast_labels(fit_opening(scene, decision.cast, budget_words), decision.cast)
     return f"{scene} {literal}".strip()
 
 
@@ -236,8 +321,8 @@ def write(vision: VisionResult, decision: Decision, budget_words: int) -> str:
     text = clean(raw)
     for _ in range(WRITE_MAX_SHORTEN_TRIES):
         if count_words(text) <= budget_words:
-            return text
+            break
         text = shorten(text, budget_words)
     if count_words(text) > budget_words:
         text = first_sentences_within(text, budget_words) or text
-    return text
+    return apply_cast_labels(text, decision.cast)

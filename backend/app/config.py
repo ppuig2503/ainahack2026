@@ -60,6 +60,7 @@ OPENING_MERGE_SECONDS: float = 1.0
 OPENING_SPAN_SECONDS: float = 0.5
 OPENING_MAX_WORDS: int = 15
 OPENING_MIN_WORDS: int = 6  # la apertura dice lugar + personas: mínimo de palabras
+OPENING_DUPLICATE_OVERLAP: float = 0.7  # frases de la apertura que se consideran repetidas
 OPENING_MIN_SCENE_WORDS: int = 4  # menos que esto: solo se locuta el texto en pantalla
 # Los fotogramas de la apertura se toman de los primeros segundos del primer plano.
 OPENING_FRAME_WINDOW_SECONDS: float = 3.0
