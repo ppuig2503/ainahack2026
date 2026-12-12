@@ -23,6 +23,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .. import config
 from ..config import (CAST_MAX, STORY_MATCH_SECONDS, STORY_RUNS, KEY_DEDUPE_SECONDS, KEY_MERGE_SECONDS, KEY_OPENING_SECONDS, STORY_BLOCK_SECONDS, STORY_KEY_IMPORTANCE,
                       STORY_KEY_MOMENTS_MAX, STORY_MAX_SECONDS, STORY_VIDEO_MAX_MB)
 from .card import ACTIVE
@@ -34,6 +35,13 @@ from .vision import AD_PRINCIPLES
 log = logging.getLogger("descriu.pipeline")
 
 STORY_VERSION = 4
+STORY_VERSION_V4 = 5  # ENGINE_V4: regla de estilo de "text_ca" (frase simple, acción, lugar solo si cambia)
+V4_TEXT_CA_RULE = ("Write each \"text_ca\" as one simple Catalan subject-verb-object sentence in present tense,"
+                   " focused on the visible action or reaction; mention the place only when the scene changes.")
+
+
+def story_version() -> int:
+    return STORY_VERSION_V4 if config.ENGINE_V4 else STORY_VERSION
 KINDS = ("start", "result", "state")
 DEFAULT_KIND = "state"
 MARGIN = 1.0  # s; tolerancia al validar que `t` cae dentro del bloque
@@ -218,6 +226,8 @@ def build_story_prompt(block: Block, dialogue: str = "", prev_summary: str = "",
         " when they come out). If an action and its result both matter, give ONE moment, placed at the result."
         " Choose the visual moments that carry the story, especially where the picture completes or"
         " contradicts the dialogue, and leave out what the dialogue already makes clear. Never identify anyone.")
+    if config.ENGINE_V4:
+        lines.append(V4_TEXT_CA_RULE)
     return "\n".join(lines)
 
 
@@ -311,7 +321,7 @@ def consensus(runs: list[StoryBlock]) -> StoryBlock:
 def _one_run(clip: bytes, block: Block, prompt: str) -> StoryBlock:
     from ..clients.gemini import describe_video
 
-    return parse_story(describe_video(clip, prompt, response_schema=STORY_SCHEMA), block)
+    return parse_story(describe_video(clip, prompt, response_schema=STORY_SCHEMA, hedge_seconds=0), block)
 
 
 def describe_story(video: Path, block: Block, dialogue: str, prev_summary: str, work_dir: Path,
@@ -347,7 +357,7 @@ def _path(out_dir: Path, block: Block) -> Path:
 def load_block(out_dir: Path, block: Block) -> StoryBlock | None:
     try:
         data = json.loads(_path(out_dir, block).read_text())
-        if data.get("version") != STORY_VERSION or data.get("card", "") != ACTIVE.get().digest:
+        if data.get("version") != story_version() or data.get("card", "") != ACTIVE.get().digest:
             return None
         return StoryBlock.from_dict(data["block"])
     except (OSError, ValueError, KeyError, TypeError):
@@ -358,7 +368,7 @@ def save_block(out_dir: Path, block: StoryBlock) -> None:
     path = _path(out_dir, (block.start, block.end))
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps({"version": STORY_VERSION, "card": ACTIVE.get().digest, "block": block.to_dict()}, ensure_ascii=False, indent=2))
+    tmp.write_text(json.dumps({"version": story_version(), "card": ACTIVE.get().digest, "block": block.to_dict()}, ensure_ascii=False, indent=2))
     tmp.replace(path)
 
 

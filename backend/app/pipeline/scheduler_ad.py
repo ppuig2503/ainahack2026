@@ -15,6 +15,14 @@ Lista 1: eventos visuales (`events.Event`). Lista 2: huecos (silencios) y, si ha
   hay, justo en t, con presupuesto propio (una pausa clave cada PAUSE_KEY_INTERVAL_SECONDS; dos que chocan se unen);
 - los eventos que sobran caducan; los que aún pueden decirse en el trozo siguiente pasan a `pending`.
 
+Con ENGINE_V4 (como la AD profesional):
+- a igualdad de importancia gana el tipo (acción/reacción > objeto/texto > aspecto/lugar) y una acción o
+  reacción de importancia 1 entra ya en huecos >= EVENT_LOW_SLOT_ACTION_SECONDS;
+- densidad objetivo: si en los 60 s anteriores al hueco hay menos de AD_TARGET_PER_MIN descripciones, o
+  el espectador lleva COVERAGE_MAX_SILENCE_SECONDS sin ninguna, la importancia 1 entra en cualquier hueco;
+  con AD_MAX_PER_MIN o más, solo importancia >= 2 (o momentos clave);
+- los huecos largos se parten en subhuecos encadenados (`split_long_slots`, lo hace el motor de eventos).
+
 No se llama a CatDecide aquí: el planificador solo propone; la decisión y el modo por encaje
 (duck/pausa/descartar) siguen en el orquestador.
 """
@@ -28,11 +36,14 @@ from ..config import (EVENT_COMBINE_MIN_IMPORTANCE, EVENT_COMBINE_MIN_WORDS, EVE
                       EVENT_MAX_AGE, EVENT_PENDING_MAX, KEY_BREAK_MIN_SILENCE, KEY_MAX_AGE_SECONDS,
                       KEY_MIN_SLOT_SECONDS,
                       KEY_PAUSE_SEARCH_SECONDS, PAUSE_KEY_INTERVAL_SECONDS, PAUSE_MAX_WORDS,
-                      PAUSE_MIN_INTERVAL_SECONDS, WORDS_PER_SECOND)
+                      PAUSE_MIN_INTERVAL_SECONDS)
 from .. import config
 from .events import MAX_IMPORTANCE, Event
 
 EPS = 1e-6
+DENSITY_WINDOW_SECONDS = 60.0  # ventana móvil de la densidad (AD por minuto)
+# Desempate por tipo de evento (v4): acciones y reacciones primero; aspecto y lugar, lo último.
+KIND_RANK = {"action": 2, "reaction": 2, "text": 1, "object": 1, "appearance": 0, "place": 0}
 PAUSE_CLASH_SECONDS = 0.05  # una pausa no puede empezar donde ya empieza otro segmento
 
 
@@ -63,10 +74,51 @@ def slot_words(slot: Slot) -> int:
     """Palabras que caben en el hueco (en una pausa, el presupuesto fijo de pausa)."""
     if slot.pause:
         return PAUSE_MAX_WORDS
-    return max(1, math.floor(WORDS_PER_SECOND * slot.duration))
+    return max(1, math.floor(config.ad_words_per_second() * slot.duration))
 
 
-def _eligible(e: Event, slot: Slot, cutoff: float) -> bool:
+def split_long_slots(slots: list[Slot], shot_starts: list[float]) -> list[Slot]:
+    """(v4) Parte los huecos largos (>= LONG_GAP_SPLIT_SECONDS) por cortes de plano en subhuecos de
+    >= SUBSLOT_MIN_SECONDS; sin cortes útiles, uno >= 2*LONG_GAP_SPLIT_SECONDS se parte en partes iguales
+    de ~LONG_GAP_SPLIT_SECONDS. Cada subhueco siguiente empieza CHAIN_BREATH_SECONDS después del corte
+    (una AD encadenada deja respirar a la anterior). Las pausas y los huecos cortos no se tocan."""
+    out: list[Slot] = []
+    for slot in sorted(slots, key=lambda s: s.start):
+        long = not slot.pause and slot.duration >= config.LONG_GAP_SPLIT_SECONDS - EPS
+        cuts = _split_points(slot, shot_starts) if long else []
+        if not cuts:
+            out.append(slot)
+            continue
+        bounds = [slot.start, *cuts, slot.end]
+        for k, (a, b) in enumerate(zip(bounds, bounds[1:])):
+            out.append(Slot(round(a + (config.CHAIN_BREATH_SECONDS if k else 0.0), 3), b))
+    return out
+
+
+def _split_points(slot: Slot, shot_starts: list[float]) -> list[float]:
+    """Puntos de corte interiores del hueco (cortes de plano o, si no hay, partes iguales)."""
+    kept: list[float] = []
+    last = slot.start
+    for c in sorted(shot_starts):
+        if c - last >= config.SUBSLOT_MIN_SECONDS - EPS and slot.end - c >= config.SUBSLOT_MIN_SECONDS - EPS:
+            kept.append(c)
+            last = c
+    if kept or slot.duration < 2 * config.LONG_GAP_SPLIT_SECONDS - EPS:
+        return kept
+    n = max(2, round(slot.duration / config.LONG_GAP_SPLIT_SECONDS))
+    return [round(slot.start + k * slot.duration / n, 3) for k in range(1, n)]
+
+
+def _low_ok(e: Event, slot: Slot) -> bool:
+    """¿Cabe un evento de importancia 1 en este hueco? (v4: una acción/reacción ya en huecos de 2 s)."""
+    if config.ENGINE_V4 and e.kind in ("action", "reaction"):
+        return slot.duration >= config.EVENT_LOW_SLOT_ACTION_SECONDS - EPS
+    return slot.duration >= EVENT_LOW_SLOT_SECONDS - EPS
+
+
+def _eligible(e: Event, slot: Slot, cutoff: float, relax: bool = False, strict: bool = False) -> bool:
+    """`relax` (v4, densidad baja o mucho rato sin AD): la importancia 1 entra en cualquier hueco;
+    `strict` (v4, densidad máxima): solo importancia >= 2 o momentos clave."""
     if e.importance <= 0 or (e.t < cutoff - EPS and not e.key):
         return False
     if e.key and slot.duration < KEY_MIN_SLOT_SECONDS - EPS:
@@ -74,11 +126,26 @@ def _eligible(e: Event, slot: Slot, cutoff: float) -> bool:
     max_age = KEY_MAX_AGE_SECONDS if e.key else EVENT_MAX_AGE
     if e.t > slot.end + EPS or e.t < slot.start - max_age - EPS:
         return False
-    return e.importance >= 2 or slot.duration >= EVENT_LOW_SLOT_SECONDS - EPS
+    if e.importance >= 2:
+        return True
+    if strict:
+        return e.key
+    return relax or _low_ok(e, slot)
+
+
+def _rank(e: Event) -> tuple:
+    if config.ENGINE_V4:
+        return (e.key, e.importance, KIND_RANK.get(e.kind, 2), e.t)
+    return (e.key, e.importance, e.t)
 
 
 def _best(events: list[Event]) -> Event | None:
-    return max(events, key=lambda e: (e.key, e.importance, e.t), default=None)
+    return max(events, key=_rank, default=None)
+
+
+def density(starts: list[float] | tuple[float, ...], at: float) -> int:
+    """Descripciones que empiezan en [at - DENSITY_WINDOW_SECONDS, at)."""
+    return sum(1 for s in starts if at - DENSITY_WINDOW_SECONDS - EPS <= s < at - EPS)
 
 
 def pick_events(candidates: list[Event], slot: Slot) -> tuple[Event, ...]:
@@ -101,19 +168,33 @@ def _scene_cut(events: list[Event], t: float, cutoff: float) -> float:
     return max([cutoff, *(e.t for e in events if e.scene_start and e.t <= t + EPS)])
 
 
-def _fill_slots(events: list[Event], slots: list[Slot]) -> tuple[list[Assignment], set[Event], float]:
-    """Primera pasada: cada hueco, en orden, toma sus candidatos. Devuelve también el corte de escena."""
+def _fill_slots(events: list[Event], slots: list[Slot], last_said: float | None = None,
+                recent: tuple[float, ...] = ()) -> tuple[list[Assignment], set[Event], float]:
+    """Primera pasada: cada hueco, en orden, toma sus candidatos. Devuelve también el corte de escena.
+
+    Con ENGINE_V4, `recent` (inicios de las AD ya dichas antes) y las asignadas aquí dan la densidad de
+    cada hueco, y `last_said` (fin de la última AD) el tiempo sin descripción (ver `_eligible`).
+    """
     said: set[Event] = set()
     cutoff = float("-inf")
     out: list[Assignment] = []
+    starts = list(recent)
     for slot in sorted(slots, key=lambda s: s.start):
-        cands = [e for e in events if e not in said and _eligible(e, slot, cutoff)]
+        relax = strict = False
+        if config.ENGINE_V4:
+            per_min = density(starts, slot.start)
+            silent = last_said is not None and slot.start - last_said >= config.COVERAGE_MAX_SILENCE_SECONDS - EPS
+            relax = per_min < config.AD_TARGET_PER_MIN or silent
+            strict = per_min >= config.AD_MAX_PER_MIN and not silent
+        cands = [e for e in events if e not in said and _eligible(e, slot, cutoff, relax, strict)]
         if not cands:
             continue
         cutoff = _scene_cut(events, _best(cands).t, cutoff)  # el ganador anuncia su escena
         chosen = pick_events([e for e in cands if e.t >= cutoff - EPS or e.key], slot)
         said.update(chosen)
         out.append(Assignment(slot, chosen))
+        starts.append(slot.start)
+        last_said = slot.end
     return out, said, cutoff
 
 
@@ -209,17 +290,20 @@ def _force_pauses(urgent: list[Event], speech: list[tuple[float, float]], last_p
 
 
 def schedule(events: list[Event], slots: list[Slot], speech: list[tuple[float, float]] | None = None, *,
-             last_pause_end: float | None = None, span_end: float | None = None, carry: bool = False) -> Plan:
+             last_pause_end: float | None = None, span_end: float | None = None, carry: bool = False,
+             last_said: float | None = None, recent: tuple[float, ...] | list[float] = ()) -> Plan:
     """Asignaciones (hueco o pausa -> eventos) y eventos pendientes.
 
     Con `carry` (streaming) los eventos sin decir que seguirían vigentes tras `span_end` no fuerzan
     pausa ni caducan: pasan a `pending` para el trozo siguiente (como mucho EVENT_PENDING_MAX).
+    `last_said` (fin de la última AD) y `recent` (inicios de las AD ya dichas en trozos anteriores) solo
+    se usan con ENGINE_V4: densidad objetivo y cobertura mínima.
     """
     ordered = sorted(events, key=lambda e: e.t)
-    assignments, said, cutoff = _fill_slots(ordered, slots)
+    assignments, said, cutoff = _fill_slots(ordered, slots, last_said, tuple(recent))
     live = [e for e in ordered if e not in said and (e.t >= cutoff - EPS or e.key) and e.importance > 0]
     carried = [e for e in live if carry and span_end is not None and e.t + EVENT_MAX_AGE > span_end]
     urgent = [e for e in live if e.importance == MAX_IMPORTANCE and e not in carried]
     pauses = _force_pauses(urgent, speech or [], last_pause_end, [a.slot.start for a in assignments])
-    top = sorted(carried, key=lambda e: (e.key, e.importance, e.t), reverse=True)[:EVENT_PENDING_MAX]
+    top = sorted(carried, key=_rank, reverse=True)[:EVENT_PENDING_MAX]
     return Plan(sorted([*assignments, *pauses], key=lambda a: a.slot.start), sorted(top, key=lambda e: e.t))

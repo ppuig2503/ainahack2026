@@ -29,7 +29,8 @@ from pathlib import Path
 from typing import Any
 
 from . import cache
-from .config import MIN_GAP_SECONDS, PAUSE_MIN_INTERVAL_SECONDS, settings
+from . import config
+from .config import PAUSE_MIN_INTERVAL_SECONDS, settings
 from .pipeline import context as ctx
 from .pipeline.decide import PrevDescription
 from .pipeline.gaps import Gap, find_gaps
@@ -37,7 +38,7 @@ from .pipeline.ingest import IngestResult, Shot, ingest
 from .pipeline.lookback import add_lookback
 from .pipeline.memory import VideoMemory
 from .pipeline.opening import add_opening
-from .pipeline.orchestrator import PIPELINE_VERSION, Steps, _call, _speech, engine_mode, process_gaps, warn_if_clipped
+from .pipeline.orchestrator import Steps, pipeline_version, _call, _speech, engine_mode, process_gaps, warn_if_clipped
 from .schemas import StreamSegment, stream_segment_id
 
 log = logging.getLogger("descriu.chunks")
@@ -158,10 +159,13 @@ def _speech_from(raw: list | None) -> list[tuple[float, float]] | None:
 
 
 def _prepared_key(video_path: Path, min_gap: float, steps: Steps) -> dict[str, Any]:
-    return {"video": cache.fingerprint(video_path), "min_gap": min_gap,
-            "transcribe": steps.transcribe is not None,
-            "dialogue": steps.transcribe_region is not None,
-            "sheet_gemini": "vision" not in steps.stubbed, "version": PREPARED_VERSION}
+    key = {"video": cache.fingerprint(video_path), "min_gap": min_gap,
+           "transcribe": steps.transcribe is not None,
+           "dialogue": steps.transcribe_region is not None,
+           "sheet_gemini": "vision" not in steps.stubbed, "version": PREPARED_VERSION}
+    if config.ENGINE_V4:  # los huecos llevan los márgenes de v4: no se reutilizan los de v3
+        key["engine_v4"] = True
+    return key
 
 
 def _load_prepared(video_id: str, video_path: Path, key: dict, chunk_seconds: float,
@@ -180,13 +184,14 @@ def _load_prepared(video_id: str, video_path: Path, key: dict, chunk_seconds: fl
         return None
 
 
-async def prepare(video_id: str, video_path: str | Path, *, min_gap: float = MIN_GAP_SECONDS, steps: Steps,
+async def prepare(video_id: str, video_path: str | Path, *, min_gap: float | None = None, steps: Steps,
                   cache_dir: Path | None = None, chunk_seconds: float | None = None) -> Prepared:
     """Ingesta + huecos (+ transcripción) una sola vez por vídeo, con caché en prepared.json."""
     video_path = Path(video_path).resolve()
     if not video_path.is_file():
         raise FileNotFoundError(video_path)
     chunk_seconds = chunk_seconds or settings.chunk_seconds
+    min_gap = config.min_gap() if min_gap is None else min_gap
     key = _prepared_key(video_path, min_gap, steps)
     if hit := _load_prepared(video_id, video_path, key, chunk_seconds, cache_dir):
         if hit.sheet is None and "vision" not in steps.stubbed:
@@ -233,9 +238,9 @@ async def prepare(video_id: str, video_path: str | Path, *, min_gap: float = MIN
 def params(prep: Prepared, steps: Steps, min_gap: float) -> dict[str, Any]:
     """Parámetros que invalidan la caché de los trozos."""
     return _norm({"video": cache.fingerprint(prep.video_path), "min_gap": min_gap, "stubbed": steps.stubbed,
-                  "pipeline_version": PIPELINE_VERSION, "engine": engine_mode(steps), "chunk_seconds": prep.chunk_seconds,
+                  "pipeline_version": pipeline_version(), "engine": engine_mode(steps), "chunk_seconds": prep.chunk_seconds,
                   "context": bool(prep.context), "dialogue": prep.speech is not None,
-                  "sheet": ctx.sheet_digest(prep.sheet)})
+                  "sheet": ctx.sheet_digest(prep.sheet), **({"engine_v4": True} if config.ENGINE_V4 else {})})
 
 
 # --- trozos --------------------------------------------------------------------
@@ -267,6 +272,9 @@ def _short_error(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {msg}"[:300]
 
 
+PAST_TOLERANCE_SECONDS = 0.5  # (v4) segmentos que empiezan antes del trozo más que esto se descartan
+
+
 def _place(prep: Prepared, results: list, cache_dir: Path | None) -> list[StreamSegment]:
     """Coloca los audios de forma determinista y los escribe como ad-<start>.wav."""
     out = _dir(prep.video_id, cache_dir)
@@ -284,6 +292,8 @@ def _place(prep: Prepared, results: list, cache_dir: Path | None) -> list[Stream
         if end <= start:
             continue
         sid = stream_segment_id(start)
+        if any(s.id == sid for s in segments):
+            continue  # dos resultados en el mismo instante: se queda el primero (mismo id y mismo wav)
         wav = out / f"{sid}.wav"
         tmp = wav.with_name(wav.name + ".tmp")
         tmp.write_bytes(audio.audio)
@@ -308,6 +318,31 @@ def _last_pause_end(prep: Prepared, n: int, params: dict[str, Any], cache_dir: P
         if res is not None and res.status == "done":
             ends += [s.end for s in res.segments if s.mode == "pause"]
     return max(ends, default=None)
+
+
+def _said_before(prep: Prepared, n: int, params: dict[str, Any],
+                 cache_dir: Path | None) -> tuple[tuple[float, ...], float | None]:
+    """(v4) Inicios de las AD de los trozos anteriores terminados de los últimos 60 s (densidad) y fin de la
+    última AD (cobertura mínima). Se para en el primer trozo anterior no terminado: lo que no se sabe no
+    cuenta (fin None: el motor toma el inicio del trozo, sin forzar cobertura)."""
+    from .pipeline.scheduler_ad import DENSITY_WINDOW_SECONDS
+
+    start = prep.chunk_range(n)[0]
+    starts: list[float] = []
+    last: float | None = 0.0 if n == 0 else None
+    for k in range(n - 1, -1, -1):
+        res = load_chunk(prep, k, params, cache_dir)
+        if res is None or res.status != "done":
+            break
+        starts += [s.start for s in res.segments if s.start >= start - DENSITY_WINDOW_SECONDS]
+        if last is None and res.segments:
+            last = max(s.end for s in res.segments)
+        if last is not None and prep.chunk_range(k)[0] < start - DENSITY_WINDOW_SECONDS:
+            break
+    else:
+        if last is None:
+            last = 0.0  # todos los trozos anteriores terminados y sin AD: nada desde el inicio del vídeo
+    return tuple(sorted(starts)), last
 
 
 def _memory_before(prep: Prepared, n: int, params: dict[str, Any], cache_dir: Path | None) -> VideoMemory:
@@ -354,6 +389,10 @@ async def process_chunk(prep: Prepared, n: int, *, steps: Steps, params: dict[st
         ing = dataclasses.replace(prep.ing, video_id=prep.video_id)
         memory = _memory_before(prep, n, params, cache_dir)
         introduced = _introduced(prep, n, params, cache_dir)
+        v4 = {}
+        if config.ENGINE_V4:
+            recent, last_said = _said_before(prep, n, params, cache_dir)
+            v4 = {"recent": recent, "last_said": last_said}
         results, per_gap = await process_gaps(ing, prep.gaps_in(n), steps, prep.context, prev=prev, sem=sem,
                                               cache_dir=cache_dir, memory=memory, speech=prep.speech,
                                               span=prep.chunk_range(n), carry=n < prep.n_chunks - 1, story_progressive=True,
@@ -361,8 +400,10 @@ async def process_chunk(prep: Prepared, n: int, *, steps: Steps, params: dict[st
                                               sheet_hint=ctx.with_introduced(ctx.vision_hint(prep.sheet), introduced),
                                               names=tuple(ctx.writer_names(prep.sheet)),
                                               fix=(lambda t: ctx.fix_names(t, prep.sheet, introduced))
-                                              if ctx.reliable(prep.sheet) else None)
+                                              if ctx.reliable(prep.sheet) else None, **v4)
         segments = _place(prep, results, cache_dir)
+        if config.ENGINE_V4:  # un evento pendiente no se dice en un instante ya pasado (otro trozo pudo decirlo ya)
+            segments = [x for x in segments if x.start >= prep.chunk_range(n)[0] - PAST_TOLERANCE_SECONDS]
         stages = {k: round(sum(g.get(k, 0.0) for g in per_gap), 3) for k in _STAGES}
         res = ChunkResult(n, start, end, "done", segments, None,
                           {"wall": round(time.perf_counter() - t0, 3), "stages": stages,

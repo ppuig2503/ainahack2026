@@ -44,8 +44,10 @@ def _env_int(name: str, default: int) -> int:
 
 # Matxa, voz 2 a speed 1.0: 96 palabras / 34,69 s; ver docs/latencias.md.
 WORDS_PER_SECOND: float = 2.77
-# Duración mínima de un hueco sin voz para describirlo (T17 la calibra).
+# Duración mínima de un hueco sin voz para describirlo (T17 la calibra). Con ENGINE_V4 es MIN_GAP_V4_SECONDS:
+# lee siempre `min_gap()` en tiempo de ejecución.
 MIN_GAP_SECONDS: float = 2.0
+MIN_GAP_V4_SECONDS: float = 1.2
 # Umbrales de decisión de T11 (hueco corto / largo, en segundos).
 DECIDE_SHORT_GAP_SECONDS: float = 4.0
 DECIDE_LONG_GAP_SECONDS: float = 10.0
@@ -167,6 +169,42 @@ TTS_SILENCE_PAD_MS: int = 50
 CONTEXT_MIN_CONFIDENCE: float = 0.6
 
 
+# --- Motor v4 «avanzado» (ENGINE_V4): más cerca de la audiodescripción profesional -----------
+# Medido en AD profesional: ~3,1 palabras/s, 5-6 AD/min, entra 0,2-1,3 s tras la frase, se rellenan
+# casi todos los huecos >= 1,2 s. Con ENGINE_V4=0 el motor es exactamente el de engine-v3.
+ENGINE_V4: bool = _env("ENGINE_V4", default="1").lower() in ("1", "true", "yes")
+AD_LEAD_IN_SECONDS: float = 0.3  # la AD entra esto después de que acabe la frase
+AD_TAIL_MARGIN_SECONDS: float = 0.1  # y acaba esto antes de la frase siguiente
+AD_MIN_EFFECTIVE_SECONDS: float = 1.0  # los márgenes nunca dejan el hueco por debajo de esto
+AD_WORDS_PER_SECOND: float = 3.0  # presupuesto de redacción (Matxa 2,77 a speed 1.0; el TTS acelera hasta 1.2)
+SHORT_SLOT_SECONDS: float = 1.8  # hueco más corto que esto: etiqueta de 2-4 palabras
+SHORT_SLOT_MAX_WORDS: int = 4
+EVENT_LOW_SLOT_ACTION_SECONDS: float = 2.0  # una acción/reacción de importancia 1 entra en huecos de al menos esto
+AD_TARGET_PER_MIN: float = 5.0  # por debajo de esta densidad (AD/min, ventana de 60 s) se relaja la importancia 1
+AD_MAX_PER_MIN: float = 8.0  # por encima, solo importancia >= 2 o momentos clave
+# Micropausa (v4): en series con mucho diálogo los huecos son de ~1 s y la frase no cabe. Si el audio ya
+# redactado (sin reescribirlo: no añade latencia) dura como mucho MICRO_PAUSE_MAX_SECONDS, la importancia
+# es >= MICRO_PAUSE_MIN_IMPORTANCE y han pasado MICRO_PAUSE_INTERVAL_SECONDS desde la última pausa, el vídeo
+# se para en el hueco mientras se dice, en vez de descartarla.
+MICRO_PAUSE_MAX_SECONDS: float = _env_float("MICRO_PAUSE_MAX_SECONDS", 4.5)
+MICRO_PAUSE_MIN_IMPORTANCE: int = 2
+MICRO_PAUSE_INTERVAL_SECONDS: float = _env_float("MICRO_PAUSE_INTERVAL_SECONDS", 10.0)
+COVERAGE_MAX_SILENCE_SECONDS: float = 40.0  # tanto sin AD: CatDecide no veta y la importancia 1 entra
+LONG_GAP_SPLIT_SECONDS: float = 8.0  # huecos de al menos esto se parten en subhuecos encadenados
+SUBSLOT_MIN_SECONDS: float = 4.0  # >= KEY_MIN_SLOT_SECONDS: un momento clave cabe en un subhueco
+CHAIN_BREATH_SECONDS: float = 0.3  # el subhueco siguiente empieza esto después del corte
+
+
+def min_gap() -> float:
+    """Duración mínima de hueco vigente (depende de ENGINE_V4, leído en tiempo de ejecución)."""
+    return MIN_GAP_V4_SECONDS if ENGINE_V4 else MIN_GAP_SECONDS
+
+
+def ad_words_per_second() -> float:
+    """Palabras por segundo del presupuesto de redacción (el TTS sigue con WORDS_PER_SECOND)."""
+    return AD_WORDS_PER_SECOND if ENGINE_V4 else WORDS_PER_SECOND
+
+
 def _env_set(name: str) -> frozenset[str]:
     """Lista separada por comas -> conjunto (sin espacios ni entradas vacías)."""
     return frozenset(x.strip() for x in os.getenv(name, "").split(",") if x.strip())
@@ -198,6 +236,14 @@ class Settings:
     gemini_model: str = field(
         default_factory=lambda: _env("GEMINI_VISION_MODEL", "GEMINI_MODEL", default="gemini-3.8-flash")
     )
+    # Latencia de Gemini (v4): razonamiento, resolución de la imagen/vídeo y petición de refuerzo (segundos;
+    # 0 = sin refuerzo). Sin ENGINE_V4 los valores por defecto son vacíos/0 (como engine-v3).
+    gemini_thinking_level: str = field(
+        default_factory=lambda: _env("GEMINI_THINKING_LEVEL", default="low" if ENGINE_V4 else "").lower())
+    gemini_media_resolution: str = field(
+        default_factory=lambda: _env("GEMINI_MEDIA_RESOLUTION", default="medium" if ENGINE_V4 else "").lower())
+    gemini_hedge_seconds: float = field(
+        default_factory=lambda: _env_float("GEMINI_HEDGE_SECONDS", 20.0 if ENGINE_V4 else 0.0))
 
     # App
     host: str = field(default_factory=lambda: _env("HOST", default="0.0.0.0"))
