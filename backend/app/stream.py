@@ -22,7 +22,7 @@ from typing import Any
 from fastapi import APIRouter, WebSocket
 from starlette.websockets import WebSocketDisconnect, WebSocketState
 
-from . import chunks, sources
+from . import chunks, profile, sources, studio
 from . import config
 from .config import settings
 from .pipeline.orchestrator import Steps, default_steps, offline_steps
@@ -226,8 +226,11 @@ async def _session(ws: WebSocket, st: _State) -> None:
                 "buffer_target": _cfg_num(settings.buffer_target)})
 
     steps, cache_dir = _steps(), _cache_dir()
+    # Un vídeo del estudio lleva su perfil (Breu/Extensa); los de demo, None (los ajustes de siempre).
+    profile_name = studio.project_profile(info.video_id)
     prep_task = asyncio.ensure_future(
-        chunks.prepare(info.video_id, info.path, steps=steps, cache_dir=cache_dir))
+        chunks.prepare(info.video_id, info.path, steps=steps, cache_dir=cache_dir,
+                       min_gap=profile.min_gap_for(profile_name)))
     # Si el cliente se va, la preparación sigue y queda en caché; solo se recoge su error.
     prep_task.add_done_callback(lambda t: t.cancelled() or t.exception())
     await send(_status("processing", st.position, "Analitzant el vídeo"))
@@ -241,8 +244,8 @@ async def _session(ws: WebSocket, st: _State) -> None:
             break
         await send(_status("processing", st.position, "Analitzant el vídeo"))
 
-    min_gap = config.min_gap()
-    params = chunks.params(prep, steps, min_gap)
+    min_gap = profile.min_gap_for(profile_name)
+    params = chunks.params(prep, steps, min_gap, profile_name)
     # Instantánea de la caché y alta sin esperar entre ambas: no se pierde ningún segmento.
     cached = _order(chunks.cached_segments(prep, params, cache_dir), st.position)
     sch = get_scheduler(prep, steps=steps, params=params, cache_dir=cache_dir)

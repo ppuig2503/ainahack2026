@@ -19,6 +19,7 @@ from typing import Any, Callable, Iterable, Literal
 
 from pydantic import BaseModel, Field
 
+from .. import paths
 from ..clients.gemini import describe_images
 from ..config import CONTEXT_MIN_CONFIDENCE, settings
 from .vision import _extract_one
@@ -195,10 +196,11 @@ def sheet_digest(sheet: VideoSheet | None) -> str | None:
 
 
 def _manual_sheet(video_id: str) -> VideoSheet | None:
-    path = settings.context_dir / f"{video_id}.json"
-    if not path.is_file():
-        return None
-    return VideoSheet.model_validate_json(path.read_text()).model_copy(update={"source": "manual"})
+    # Ficha manual del plan B (data/context) o la que escribió el usuario en el estudio (texto libre).
+    for path in (settings.context_dir / f"{video_id}.json", paths.studio_dir(video_id) / "sheet.json"):
+        if path.is_file():
+            return VideoSheet.model_validate_json(path.read_text()).model_copy(update={"source": "manual"})
+    return None
 
 
 def _meta_for(video_id: str) -> dict | None:
@@ -240,6 +242,69 @@ def load_or_build_sheet(video_id: str, video_path: Path, duration: float, *, use
         return None
 
 
+# --- ficha a partir de texto libre (estudio) ---------------------------------------------------
+
+SHEET_TEXT_MAX_CHARS = 2000
+USER_CHARACTER_CONFIDENCE = 1.0  # lo que escribe el creador es fiable: entra siempre en los prompts
+_LIST_HEAD_RE = re.compile(
+    r"(?:personatges?|protagonistes?|actors|reparti(?:ment)?|surten|apareixen|hi ha)\s*(?:principals)?\s*(?:són|son|:)\s*",
+    re.IGNORECASE)
+_NAME_LINE_RE = re.compile(r"^\s*[-*\u2022]?\s*([A-ZÀ-Ý][\wÀ-ÿ'\u2019·.]*(?:\s+[A-ZÀ-Ý][\wÀ-ÿ'\u2019·.]*){0,3})\s*[:\u2013\u2014-]\s*(.+?)\s*$")
+_ITEM_RE = re.compile(r"^\s*((?:[Ee]n|[Nn]a|[Ee]l|[Ll]a|[Ll]['\u2019])\s*(?:[a-zà-ÿ]+\s+)?)?([A-ZÀ-Ý][\wÀ-ÿ'\u2019·.]*(?:\s+[A-ZÀ-Ý][\wÀ-ÿ'\u2019·.]*){0,3})\s*(?:[(:\u2013\u2014-]\s*(.*?)\)?)?\s*$")
+
+
+def _split_items(chunk: str) -> list[str]:
+    """«Pau (el nen), Maria i l'àvia Rosa» -> elementos, sin partir los paréntesis."""
+    items, depth, cur = [], 0, ""
+    for ch in chunk:
+        depth += (ch == "(") - (ch == ")")
+        if ch in ",;" and depth <= 0:
+            items.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    items.append(cur)
+    out: list[str] = []
+    for it in items:
+        parts = re.split(r"\s+i\s+(?=(?:en |na |el |la |l['\u2019])?[A-ZÀ-Ý])", it) if "(" not in it else [it]
+        out += parts
+    return [i.strip() for i in out if i.strip()]
+
+
+def _character(name: str, appearance: str) -> Character:
+    return Character(name=name, name_ca=name, appearance=appearance.strip(" .()"),
+                     confidence=USER_CHARACTER_CONFIDENCE)
+
+
+def parse_characters(text: str) -> list[Character]:
+    """Personajes que el creador nombra en el texto: «Personatges: Pau (el nen), Maria» o una línea por
+    personaje («Pau: el nen de la gorra»). Solo lo que se nombra de forma explícita; nunca se adivina."""
+    found: dict[str, Character] = {}
+    for line in text.splitlines():
+        if (m := _LIST_HEAD_RE.search(line)):
+            for item in _split_items(line[m.end():].rstrip(". ")):
+                if (im := _ITEM_RE.match(item)):
+                    role = re.sub(r"^(?:en|na|el|la|l['\u2019])\s*", "", im.group(1) or "", flags=re.IGNORECASE)
+                    found.setdefault(im.group(2).casefold(),
+                                     _character(im.group(2), " ".join(x for x in (role.strip(), im.group(3) or "") if x)))
+        elif (nm := _NAME_LINE_RE.match(line)):
+            found.setdefault(nm.group(1).casefold(), _character(nm.group(1), nm.group(2)))
+    return list(found.values())[:12]
+
+
+def sheet_from_text(text: str) -> VideoSheet | None:
+    """Ficha manual a partir de la descripción libre del creador (None si está vacía).
+
+    El texto entero va como resumen (llega a Gemini como contexto) y los personajes nombrados explícitamente
+    entran con confianza máxima, así que los usa también la redacción (ALIA) y el corrector de nombres.
+    """
+    text = text.replace("\r", "").strip()
+    if not text:
+        return None
+    return VideoSheet(summary=" ".join(text.split())[:SHEET_TEXT_MAX_CHARS], characters=parse_characters(text),
+                      source="manual")
+
+
 # --- uso en los prompts ------------------------------------------------------------
 
 def reliable(sheet: VideoSheet | None) -> list[Character]:
@@ -252,9 +317,11 @@ def reliable(sheet: VideoSheet | None) -> list[Character]:
 def vision_hint(sheet: VideoSheet | None) -> str:
     """Bloque de contexto en inglés para Gemini; "" si no hay nada fiable."""
     chars = reliable(sheet)
-    if sheet is None or not (chars or sheet.work.strip()):
+    manual = sheet is not None and sheet.source == "manual"
+    if sheet is None or not (chars or sheet.work.strip() or (manual and sheet.summary.strip())):
         return ""
-    lines = ["Video context (from metadata; may be imperfect):"]
+    lines = ["Video context (written by the video's creator; reliable):" if manual
+             else "Video context (from metadata; may be imperfect):"]
     for label, value in (("Work", sheet.work), ("Summary", sheet.summary),
                          ("Setting", sheet.setting), ("Tone", sheet.tone)):
         if value.strip():

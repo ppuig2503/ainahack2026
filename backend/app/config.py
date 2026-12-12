@@ -271,6 +271,14 @@ class Settings:
     stream_transcribe: bool = field(
         default_factory=lambda: _env("STREAM_TRANSCRIBE").lower() in ("1", "true", "yes"))
 
+    # Estudio de creadores (subida de vídeos propios): límites de tamaño y duración.
+    upload_max_mb: float = field(default_factory=lambda: _env_float("UPLOAD_MAX_MB", 500.0))
+    upload_max_seconds: float = field(default_factory=lambda: _env_float("UPLOAD_MAX_SECONDS", 900.0))
+
+    @property
+    def upload_max_bytes(self) -> int:
+        return int(self.upload_max_mb * 1024 * 1024)
+
     @property
     def has_aina_key(self) -> bool:
         return bool(self.aina_api_key)
