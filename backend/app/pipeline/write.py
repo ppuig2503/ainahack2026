@@ -234,9 +234,26 @@ def substitute_generic(text: str, decision: Decision, people: list[str] | tuple[
     return text
 
 
+# Frase de etiqueta sin artículo («Home jove amb samarreta verda es toca el canell.»): se le pone el artículo
+# para que la etiqueta del reparto la reconozca (y, si tiene nombre, pase a ser el nombre).
+_ARTICLELESS = re.compile(r"^(home|dona|noi|noia|nen|nena|guerrer|guerrera|monstre|senyor|senyora)\b", re.I)
+_ARTICLE_FOR = {"home": "L'", "dona": "La ", "noi": "El ", "noia": "La ", "nen": "El ", "nena": "La ",
+                "guerrer": "El ", "guerrera": "La ", "monstre": "El ", "senyor": "El ", "senyora": "La "}
+
+
+def add_missing_article(text: str) -> str:
+    """«Home jove ...» -> «L'home jove ...», «Guerrer lluita ...» -> «El guerrer lluita ...» (solo al inicio)."""
+    m = _ARTICLELESS.match(text)
+    if not m:
+        return text
+    noun = m.group(1).lower()
+    return _ARTICLE_FOR[noun] + noun + text[m.end():]
+
+
 def personalize(text: str, decision: Decision, people: list[str] | tuple[str, ...] = (),
                 force: bool = False) -> str:
     """Etiquetas del reparto, nombres con su artículo y, si queda un genérico, la etiqueta única de la escena."""
+    text = add_missing_article(text)
     text = apply_names(apply_cast_labels(text, decision.cast, force), decision.names, decision.new_names,
                        decision.name_genders)
     return substitute_generic(text, decision, people)

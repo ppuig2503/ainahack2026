@@ -302,3 +302,25 @@ def test_speak_keeps_original_if_shortening_loses_the_label(monkeypatch):
     monkeypatch.setattr(tts.write, "shorten", lambda text, budget: "L'home somriu.")
     out = tts.speak("L'home de la camisa beix somriu.", 1.0)
     assert out.text == "L'home de la camisa beix somriu." and calls == ["L'home de la camisa beix somriu."]
+
+
+def test_add_missing_article_and_label_to_name():
+    from backend.app.pipeline.decide import Decision
+    from backend.app.pipeline.write import add_missing_article, personalize
+
+    assert add_missing_article("Home jove amb samarreta verda es toca el canell.") == \
+        "L'home jove amb samarreta verda es toca el canell."
+    assert add_missing_article("Guerrer lluita contra monstre.") == "El guerrer lluita contra monstre."
+    assert add_missing_article("En Goku somriu.") == "En Goku somriu."
+    dec = Decision(describe=True, review=False, mode="duck", confidence=1, importance=2, tipo="accio",
+                   cast=["l'home jove amb samarreta verda"], names={"l'home jove amb samarreta verda": "David"},
+                   name_genders={"David": "m"})
+    assert personalize("Home jove amb samarreta verda es toca el canell.", dec) == "En David es toca el canell."
+
+
+def test_fix_names_full_original_name():
+    from backend.app.pipeline import context as ctx
+
+    sheet = ctx.VideoSheet(characters=[ctx.Character(name="Josep Lopes", name_ca="Lopes", confidence=0.95,
+                                                     gender="m", short_ca="Lopes")])
+    assert ctx.fix_names("En Josep Lopes entra a la cuina.", sheet) == "En Lopes entra a la cuina."
