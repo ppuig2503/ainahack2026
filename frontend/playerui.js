@@ -12,8 +12,11 @@
   const extended = mount.dataset.extendedToggle === "true";
 
   const icon = (id) => `<svg aria-hidden="true" focusable="false"><use href="#${id}"/></svg>`;
-  const iconBtn = (id, label, symbol, extra = "") =>
-    `<button id="${id}" type="button" class="icon-btn" aria-label="${label}"${extra}>${icon(symbol)}</button>`;
+  // Nom accessible constant (els commutadors diuen el seu estat amb aria-pressed); la drecera va a
+  // aria-keyshortcuts i a title (per a qui mira), no dins del nom.
+  const iconBtn = (id, label, symbol, key = "", extra = "") =>
+    `<button id="${id}" type="button" class="icon-btn" aria-label="${label}"${key ? ` aria-keyshortcuts="${key}" title="${label} (${key})"` : ""}${extra}>${icon(symbol)}</button>`;
+  const keysHelp = `Dreceres amb el focus dins del reproductor: K o Espai reprodueix o pausa; J i L retrocedeixen o avancen cinc segons; D activa o desactiva l'audiodescripció; ${extended ? "E activa el mode estès; " : ""}R repeteix l'última descripció; M silencia; F pantalla completa. A la barra de posició, les fletxes salten cinc segons.`;
 
   mount.innerHTML = `
   <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -29,8 +32,8 @@
     <symbol id="i-replay" viewBox="0 0 24 24"><path d="M12 5V2L7 6l5 4V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z"/></symbol>
   </svg>
 
-  <section id="player" class="player on-screen paused" aria-label="Reproductor de vídeo amb audiodescripció" tabindex="-1">
-    <video id="video" preload="metadata" playsinline aria-describedby="shortcuts-help"></video>
+  <section id="player" class="player on-screen paused" aria-label="Reproductor de vídeo amb audiodescripció" aria-describedby="player-keys" tabindex="-1">
+    <video id="video" preload="metadata" playsinline aria-label="Vídeo"></video>
     <div id="ad-caption" class="ad-caption" aria-hidden="true" hidden></div>
     <div id="ad-chip" class="ad-chip" aria-hidden="true" hidden>
       <span class="ad-chip-dot"></span><span id="ad-chip-text">Audiodescripció</span>
@@ -39,7 +42,7 @@
 
     <div class="chrome" id="chrome">
       <div id="seek" class="seek" role="slider" tabindex="0" aria-label="Posició del vídeo"
-           aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" aria-valuetext="0:00">
+           aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" aria-valuetext="0 segons de 0 segons">
         <div class="seek-track">
           <div id="seek-buffer" class="seek-buffer"></div>
           <div id="seek-markers" class="seek-markers"></div>
@@ -53,34 +56,40 @@
       </div>
       <div class="bar">
         <div class="bar-left">
-          ${iconBtn("play-btn", "Reprodueix (K)", "i-play")}
+          ${iconBtn("play-btn", "Reprodueix", "i-play", "K")}
           ${iconBtn("prev-ad", "Descripció anterior", "i-prev")}
           ${iconBtn("next-ad", "Descripció següent", "i-next")}
           <div class="volume">
-            ${iconBtn("mute-btn", "Silencia (M)", "i-vol")}
-            <input id="volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="Volum del vídeo">
+            ${iconBtn("mute-btn", "Silencia el vídeo", "i-vol", "M", ' aria-pressed="false"')}
+            <input id="volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="Volum del vídeo" aria-valuetext="100 %">
           </div>
           <span class="time" aria-hidden="true"><span id="time-cur">0:00</span> / <span id="time-dur">0:00</span></span>
           <span id="chapter" class="chapter" aria-hidden="true"></span>
         </div>
         <div class="bar-right">
-          ${iconBtn("replay-btn", "Repeteix l'última descripció (R)", "i-replay")}
-          <button id="ad-toggle" type="button" class="icon-btn ad-btn" aria-pressed="true" aria-label="Audiodescripció (D)">
+          ${iconBtn("replay-btn", "Repeteix l'última descripció", "i-replay", "R")}
+          <button id="ad-toggle" type="button" class="icon-btn ad-btn" aria-pressed="true" aria-label="AD: audiodescripció" aria-keyshortcuts="D" title="Audiodescripció (D)">
             <span class="ad-badge" aria-hidden="true">AD</span>
           </button>
           ${extended ? `<button id="extended-toggle" type="button" class="icon-btn toggle-btn" aria-pressed="false"
-                  aria-label="Mode estès (E)" aria-describedby="extended-help">${icon("i-ext")}</button>` : ""}
-          <label class="ad-vol">
-            <span class="visually-hidden">Volum de la descripció</span>
+                  aria-label="Mode estès" aria-keyshortcuts="E" title="Mode estès (E)" aria-describedby="extended-help">${icon("i-ext")}</button>` : ""}
+          <div class="ad-vol">
             <span class="ad-vol-label" aria-hidden="true">Veu</span>
-            <input id="ad-volume" type="range" min="0" max="1" step="0.05" value="1">
-          </label>
-          ${iconBtn("full-btn", "Pantalla completa (F)", "i-full")}
+            <input id="ad-volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="Volum de la veu de l'audiodescripció" aria-valuetext="100 %">
+          </div>
+          ${iconBtn("full-btn", "Pantalla completa", "i-full", "F", ' aria-pressed="false"')}
         </div>
       </div>
     </div>
     ${extended ? `<span id="extended-help" class="visually-hidden">Quan és actiu, el vídeo es pausa durant cada
       descripció i es reprèn sol. Quan no ho és, cada descripció fa servir el seu mode: atenuació o pausa.</span>` : ""}
   </section>
+  <span id="player-keys" class="visually-hidden">${keysHelp}</span>
+  <div class="sr-option">
+    <input id="sr-descriptions" type="checkbox" aria-describedby="sr-descriptions-help">
+    <label for="sr-descriptions">Llegeix les descripcions amb el lector de pantalla</label>
+    <p id="sr-descriptions-help" class="hint">Per defecte, només sona la veu de l'audiodescripció. Activa-ho si fas servir una línia braille o vols el text al lector de pantalla; pot trepitjar l'àudio.</p>
+  </div>
+  <div id="ad-live" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
   <audio id="ad-audio" preload="auto"></audio>`;
 })();

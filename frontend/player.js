@@ -96,11 +96,30 @@
     s = Math.max(0, Math.floor(s || 0));
     return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
   };
-  const announce = (msg) => {
-    // Es buida primer perquè el lector de pantalla torni a llegir missatges iguals.
-    playerStatus.textContent = "";
-    requestAnimationFrame(() => { playerStatus.textContent = msg; });
+  const A11y = window.DescriuA11y;
+  // Text visible sota el reproductor (no és una regió en viu) i, a part, l'única regió polida de la pàgina.
+  // Els errors van a la regió assertiva. La veu de l'AD NO passa mai per aquí: no es doblega amb el lector.
+  const announce = (msg, { assertive = false } = {}) => {
+    playerStatus.textContent = msg;
+    A11y.say(msg, { assertive });
   };
+  const adLive = $("ad-live");
+  const srDescriptions = $("sr-descriptions");
+  const SR_KEY = "descriu.srDescriptions";
+  try { srDescriptions.checked = localStorage.getItem(SR_KEY) === "1"; } catch { /* sense emmagatzematge */ }
+  srDescriptions.addEventListener("change", () => {
+    try { localStorage.setItem(SR_KEY, srDescriptions.checked ? "1" : "0"); } catch { /* idem */ }
+    announce(srDescriptions.checked ? "Les descripcions també es llegiran amb el lector de pantalla"
+                                    : "Les descripcions ja no es llegiran amb el lector de pantalla");
+  });
+  const baseTitle = document.title;
+  const setTitleState = (state) => { document.title = state ? `${state} · ${baseTitle}` : baseTitle; };
+  // Un botó que s'ocupa no pot passar a disabled mentre té el focus (es perdria): aria-disabled + guarda.
+  const setBusy = (btn, busy) => {
+    if (busy) { btn.setAttribute("aria-disabled", "true"); btn.setAttribute("aria-busy", "true"); }
+    else { btn.removeAttribute("aria-disabled"); btn.removeAttribute("aria-busy"); }
+  };
+  const isBusy = (btn) => btn.getAttribute("aria-disabled") === "true";
   const segText = (seg) => (seg.text && (seg.text.ca || Object.values(seg.text)[0])) || "";
   const effectiveMode = (seg) => (state.extended ? "pause" : seg.mode || "duck");
 
@@ -281,6 +300,7 @@
   });
   video.addEventListener("seeking", () => endActive());
   video.addEventListener("seeked", () => {
+    updateSeekAria(true);
     if (state.stream) state.stream.override = false;
     notifyPosition("seek");
     // Els segments anteriors al punt nou es donen per vistos; els posteriors, no.
@@ -352,31 +372,44 @@
       if (!Array.isArray(videos) || videos.length === 0) throw new Error("No hi ha cap vídeo disponible");
       videoChoices.replaceChildren(...videos.map((v, i) => {
         const info = VIDEOS[v.id] || { title: prettifyId(v.id), desc: "" };
-        const label = document.createElement("label");
-        label.className = "choice";
+        const wrap = document.createElement("div");
+        wrap.className = "choice";
         const input = document.createElement("input");
         input.type = "radio";
+        input.id = `video-opt-${i}`;
         input.name = "video";
         input.value = v.id;
         input.checked = i === 0;
         input.addEventListener("change", () => loadVideo(input.value));
-        const title = document.createElement("strong");
-        title.textContent = info.title + (v.processed ? " (ja processat)" : "");
-        const desc = document.createElement("span");
-        desc.textContent = info.desc;
-        label.append(input, title, desc);
-        return label;
+        const label = document.createElement("label");
+        label.htmlFor = input.id;
+        label.textContent = info.title + (v.processed ? " (ja processat)" : "");
+        wrap.append(input, label);
+        if (info.desc) {
+          const desc = document.createElement("span");
+          desc.className = "choice-desc";
+          desc.id = `video-opt-${i}-desc`;
+          desc.textContent = info.desc;
+          input.setAttribute("aria-describedby", desc.id);
+          wrap.append(desc);
+        }
+        return wrap;
       }));
       loadVideo(videos[0].id);
     } catch (err) {
-      processBtn.disabled = true;
+      setBusy(processBtn, true);
       processStatus.hidden = false;
       spinner.hidden = true;
-      processText.textContent = `No s'ha pogut carregar la llista de vídeos: ${err.message}`;
+      processText.textContent = `Error: no s'ha pogut carregar la llista de vídeos: ${err.message}`;
+      announce(processText.textContent, { assertive: true });
     }
   }
 
   function showCaption(seg) {
+    if (srDescriptions.checked) {
+      adLive.textContent = "";
+      setTimeout(() => { adLive.textContent = `${segText(seg)}${seg.review ? " (per revisar)" : ""}`; }, 50);
+    }
     caption.textContent = segText(seg);
     caption.classList.toggle("review", !!seg.review);
     caption.hidden = false;
@@ -426,7 +459,7 @@
       btn.className = "segment-btn";
       const modeText = seg.mode === "pause" ? "pausa el vídeo" : "atenua el vídeo";
       btn.setAttribute("aria-label",
-        `Vés a ${fmtClock(seg.start)}, ${modeText}: ${segText(seg)}${seg.review ? ". Pendent de revisió" : ""}`);
+        `Vés a ${A11y.spoken(seg.start)}, ${modeText}: ${segText(seg)}${seg.review ? ". Pendent de revisió" : ""}`);
       btn.innerHTML = `
         <span class="seg-time" aria-hidden="true">[${fmtClock(seg.start)}]</span>
         <span class="seg-body" aria-hidden="true">
@@ -452,6 +485,16 @@
     return state.segments.findIndex((s) => t >= s.start && t < s.end);
   }
 
+  // Mentre el lliscador té el focus no s'actualitza en reproduir (el lector el llegiria cada segon):
+  // només després d'un salt de l'usuari (force).
+  function updateSeekAria(force) {
+    const d = duration();
+    if (!force && document.activeElement === seek) return;
+    seek.setAttribute("aria-valuemax", String(Math.round(d)));
+    seek.setAttribute("aria-valuenow", String(Math.round(video.currentTime)));
+    seek.setAttribute("aria-valuetext", A11y.positionText(video.currentTime, d));
+  }
+
   function updateTimeline() {
     const d = duration();
     const t = video.currentTime;
@@ -462,8 +505,7 @@
       seekBuffer.style.width = `${(video.buffered.end(video.buffered.length - 1) / d) * 100}%`;
     }
     timeCur.textContent = fmtClock(t);
-    seek.setAttribute("aria-valuenow", String(Math.round(t)));
-    seek.setAttribute("aria-valuetext", `${fmtClock(t)} de ${fmtClock(d)}`);
+    updateSeekAria(false);
     // Com un capítol: mostra la descripció del tram on som.
     const i = segmentAt(t);
     chapter.textContent = i >= 0 ? segText(state.segments[i]) : "";
@@ -483,6 +525,7 @@
     state.segments = [];
     video.querySelectorAll("track").forEach((t) => t.remove());
     video.src = videoUrl(id);
+    video.setAttribute("aria-label", `Vídeo: ${(VIDEOS[id] || { title: prettifyId(id) }).title}`);
     video.load();
     const info = VIDEOS[id] || { title: prettifyId(id), desc: "" };
     videoTitle.textContent = info.title;
@@ -505,8 +548,7 @@
 
   async function processVideo() {
     const id = selectedVideo();
-    processBtn.disabled = true;
-    processBtn.setAttribute("aria-busy", "true");
+    setBusy(processBtn, true);
     processStatus.hidden = false;
     spinner.hidden = false;
     const t0 = performance.now();
@@ -544,11 +586,10 @@
       announce(`${msg}.`);
     } catch (err) {
       processText.textContent = `Error: ${err.message}`;
-      announce(`Error en processar el vídeo: ${err.message}`);
+      announce(`Error en processar el vídeo: ${err.message}`, { assertive: true });
     } finally {
       clearInterval(timer);
-      processBtn.disabled = false;
-      processBtn.removeAttribute("aria-busy");
+      setBusy(processBtn, false);
       spinner.hidden = true;
     }
   }
@@ -585,13 +626,20 @@
     return { cov, end, rate, needed: SC.startBuffer({ duration: s.duration, position: pos, rate }) };
   }
 
+  // El text i la barra es mouen a cada tick, però el lector només sent l'inici, cada 25 % i el final.
+  const prepAnnouncer = A11y.progressAnnouncer({ step: 0.25 });
   function showPrep(text, ahead, needed) {
     prep.hidden = false;
     prepText.textContent = text;
     prepBar.max = Math.max(1, needed);
     prepBar.value = Math.min(ahead, Math.max(1, needed));
+    const pct = prepAnnouncer.next(prepBar.value / prepBar.max);
+    if (pct !== null && pct > 0 && pct < 100) {
+      prepBar.setAttribute("aria-valuetext", `${pct} %: ${text}`);
+      announce(`Preparant les descripcions: ${pct} %`);
+    }
   }
-  const hidePrep = () => { prep.hidden = true; };
+  const hidePrep = () => { prep.hidden = true; prepAnnouncer.reset(); };
 
   function evaluateGate() {
     const s = state.stream;
@@ -601,6 +649,7 @@
     const eta = SC.etaSeconds(needed, cov.ahead, rate);
     if (s.phase === "preparing") {
       if (!ready) return showPrep(SC.progressText({ ahead: cov.ahead, needed, eta }), cov.ahead, needed);
+      setTitleState("");
       beginPlayback(s, "Llest per reproduir");
     } else if (s.phase === "playing") {
       const stalled = !video.paused && !s.override && !video.seeking && !state.active && s.live &&
@@ -684,8 +733,7 @@
     s.complete = true;
     processText.textContent = `Fet: ${state.segments.length} descripcions`;
     spinner.hidden = true;
-    processBtn.disabled = false;
-    processBtn.removeAttribute("aria-busy");
+    setBusy(processBtn, false);
     evaluateGate();
   }
 
@@ -694,7 +742,7 @@
     if (!s) return;
     if (beforeReady) {
       stopStreaming();
-      announce(FALLBACK_MSG);
+      announce(FALLBACK_MSG, { assertive: true });
       processVideo();
       return;
     }
@@ -702,7 +750,7 @@
     s.live = false;
     s.complete = true;
     evaluateGate();
-    announce("S'ha perdut la connexió amb el servidor; només hi haurà les descripcions ja rebudes");
+    announce("S'ha perdut la connexió amb el servidor; només hi haurà les descripcions ja rebudes", { assertive: true });
   }
 
   function startStreaming(id) {
@@ -712,11 +760,12 @@
     state.manifest = null;
     renderSegments();
     attachTrack([]);
-    processBtn.disabled = true;
-    processBtn.setAttribute("aria-busy", "true");
+    setBusy(processBtn, true);
     processStatus.hidden = false;
     spinner.hidden = false;
     processText.textContent = "Processant en continu…";
+    prepAnnouncer.reset();
+    setTitleState("Preparant les descripcions…");
     announce("Preparant les descripcions…");
     const s = {
       phase: "preparing", ready: false, live: true, complete: false, override: false, autoStart: true,
@@ -733,7 +782,7 @@
       onSegment: addSegment,
       onStatus: onStreamStatus,
       onComplete: onStreamComplete,
-      onError: (m) => { announce(m.message); if (!m.retryable && !s.ready) onStreamFailed(true); },
+      onError: (m) => { announce(m.message, { assertive: !m.retryable }); if (!m.retryable && !s.ready) onStreamFailed(true); },
       onLive: (live) => { s.live = live; if (!live) evaluateGate(); },
       onFailed: onStreamFailed,
     });
@@ -747,8 +796,8 @@
     s.client && s.client.close();
     hidePrep();
     spinner.hidden = true;
-    processBtn.disabled = false;
-    processBtn.removeAttribute("aria-busy");
+    setBusy(processBtn, false);
+    setTitleState("");
   }
 
   // --- Controls de l'audiodescripció --------------------------------------
@@ -807,13 +856,16 @@
     const paused = video.paused;
     player.classList.toggle("paused", paused);
     setIcon(playBtn, paused ? "i-play" : "i-pause");
-    playBtn.setAttribute("aria-label", paused ? "Reprodueix (K)" : "Pausa (K)");
+    const name = paused ? "Reprodueix" : "Pausa";
+    playBtn.setAttribute("aria-label", name);
+    playBtn.title = `${name} (K)`;
   }
 
   function syncVolume() {
     const muted = video.muted || state.userVolume === 0;
     setIcon(muteBtn, muted ? "i-mute" : "i-vol");
-    muteBtn.setAttribute("aria-label", muted ? "Activa el so (M)" : "Silencia (M)");
+    muteBtn.setAttribute("aria-pressed", String(muted));
+    volumeInput.setAttribute("aria-valuetext", `${Math.round((video.muted ? 0 : state.userVolume) * 100)} %`);
     if (!state.ramping && !state.active) volumeInput.value = video.muted ? 0 : state.userVolume;
   }
 
@@ -824,7 +876,7 @@
   document.addEventListener("fullscreenchange", () => {
     const fs = document.fullscreenElement === player;
     setIcon(fullBtn, fs ? "i-exitfull" : "i-full");
-    fullBtn.setAttribute("aria-label", fs ? "Surt de la pantalla completa (F)" : "Pantalla completa (F)");
+    fullBtn.setAttribute("aria-pressed", String(fs));
   });
 
   // Controls que s'amaguen quan el ratolí no es mou mentre es reprodueix.
@@ -896,7 +948,7 @@
   video.addEventListener("loadedmetadata", () => {
     timeDur.textContent = fmtClock(video.duration);
     videoMeta.textContent = fmtClock(video.duration);
-    seek.setAttribute("aria-valuemax", String(Math.round(video.duration)));
+    updateSeekAria(true);
     renderMarkers();
     updateTimeline();
   });
@@ -926,19 +978,26 @@
   startNowBtn.addEventListener("click", startNow);
   adToggle.addEventListener("click", () => setAdEnabled(!state.adEnabled));
   extendedToggle.addEventListener("click", () => setExtended(!state.extended));
-  adVolume.addEventListener("input", () => { adAudio.volume = Number(adVolume.value); });
-  processBtn.addEventListener("click", () => startStreaming(selectedVideo()));
+  adVolume.addEventListener("input", () => {
+    adAudio.volume = Number(adVolume.value);
+    adVolume.setAttribute("aria-valuetext", `${Math.round(adAudio.volume * 100)} %`);
+  });
+  processBtn.addEventListener("click", () => { if (!isBusy(processBtn)) startStreaming(selectedVideo()); });
 
+  // Dreceres d'una sola lletra: només amb el focus dins del reproductor o a la pàgina sense res enfocat
+  // (body), mai en camps de text, i sense Maj (els lectors de pantalla fan servir Maj+lletra per navegar).
+  const shortcutsApply = (target) =>
+    target === document.body || target === document.documentElement || (player.contains && player.contains(target));
   document.addEventListener("keydown", (e) => {
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.defaultPrevented) return;
+    if (A11y.isTextEntry(e.target) || !shortcutsApply(e.target)) return;
     const tag = (e.target.tagName || "").toLowerCase();
-    if (tag === "input" || tag === "select" || tag === "textarea" || e.target.isContentEditable) return;
     const key = e.key.toLowerCase();
     // Espai sobre un botó l'activa; només fa play/pausa fora dels botons.
     if (key === " " && tag === "button") return;
     switch (key) {
       case "d": setAdEnabled(!state.adEnabled); break;
-      case "e": setExtended(!state.extended); break;
+      case "e": if (!has("extended-toggle")) return; setExtended(!state.extended); break;
       case "r": replayLast(); break;
       case "k": case " ": togglePlay(); flash(video.paused ? "i-pause" : "i-play"); break;
       case "j": video.currentTime = Math.max(0, video.currentTime - 5); break;
