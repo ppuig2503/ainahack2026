@@ -29,6 +29,7 @@ Los atajos funcionan en la página y están registrados en Chrome para la pesta�
 
 Abre **Descriu** desde el menú de extensiones. Usa Tab y Mayús+Tab para recorrer los controles, Espacio para marcar las casillas y las flechas para cambiar el modo, la salida o los niveles. Las preferencias se guardan al cambiar el control y se aplican en las pestañas abiertas.
 
+- **Atura el vídeo fins que les descripcions estiguin a punt** (activada inicialmente): si la posición llega a un tramo que el servidor aún no ha preparado, la extensión pausa el vídeo, anuncia «Esperant les descripcions» y lo reanuda sola cuando hay 10 s listos por delante (o hasta el final). Si pulsas reproducir durante la espera, se respeta hasta el próximo salto. No actúa durante anuncios ni sin conexión con el servidor.
 - **Atenuació** reduce el volumen original al porcentaje seleccionado (25 % inicialmente, ajustable entre 10 y 50 %). **Pausa (mode estès)** detiene el vídeo durante la locución y lo reanuda al terminar. Un segmento marcado como pausa por el servidor también usa este modo.
 - **Veu** reproduce el audio del servidor. **Lector de pantalla** escribe la descripción en una región viva en catalán. **Veu i lector de pantalla** activa ambas salidas.
 - **Volum de la descripció** ajusta el audio del servidor. **Mostra la descripció en pantalla** presenta el texto con alto contraste durante la descripción.

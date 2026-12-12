@@ -7,7 +7,7 @@ const live = page => page.locator("#descriu-extension [role=status]");
 const starts = page => page.evaluate(() => sounds.filter(e => e.name === "playing"));
 const seek = (page, time) => page.locator("video").evaluate((v, t) => { v.currentTime = t; }, time);
 const play = page => page.locator("video").evaluate(v => v.play());
-const waitReady = page => expect(live(page)).toHaveText("Descripcions a punt");
+const waitReady = page => expect(live(page)).toContainText("Descripcions a punt");
 const popup = async session => {
   const page = await session.ctx.newPage();
   await page.goto(session.popupURL + "/src/popup.html");
@@ -165,6 +165,21 @@ test.describe("Retraso", () => {
   });
 });
 
+test.describe("Espera", () => {
+  test.use({ flags: ["--delay", "3"] });
+  test("C · sin descripciones preparadas el vídeo se pausa y continúa solo al llegar", async ({ page }) => {
+    await play(page);
+    await expect(live(page)).toHaveText("Esperant les descripcions. El vídeo continuarà sol.");
+    const t = await page.locator("video").evaluate(v => v.currentTime);
+    expect(await page.locator("video").evaluate(v => v.paused)).toBe(true);
+    expect(t).toBeLessThan(1);
+    await expect(live(page)).toContainText("Continua el vídeo", { timeout: 10000 });
+    await expect.poll(() => page.locator("video").evaluate(v => !v.paused)).toBe(true);
+    // El primer segmento (2 s) suena porque el vídeo esperó.
+    await expect.poll(async () => (await starts(page)).length, { timeout: 10000 }).toBe(1);
+  });
+});
+
 test("A3 · los cuatro atajos de página anuncian su acción y R repite la descripción", async ({ page }) => {
   await waitReady(page);
   await page.keyboard.press("Alt+Shift+D");
@@ -197,6 +212,7 @@ test("A3 · lector de pantalla anuncia cada segmento sin reproducir audio", asyn
   const options = await popup(browserSession);
   await options.locator("#output").selectOption("reader");
   await options.locator("#showText").check();
+  await options.locator("#wait").uncheck();
   await options.close();
   await play(page);
   for (const [i, line] of ["Una noia", "Un home", "La noia", "Tots dos", "La porta"].entries()) {
@@ -217,7 +233,7 @@ test("A3 · axe sin infracciones graves en popup y capa", async ({ page, browser
 
 test("A3 · controles con nombre, orden de Tab y opciones persistentes", async ({ browserSession }) => {
   const options = await popup(browserSession);
-  for (const key of ["enabled", "mode", "output", "volume", "duckLevel", "backend", "showText"]) {
+  for (const key of ["enabled", "wait", "mode", "output", "volume", "duckLevel", "backend", "showText"]) {
     await options.keyboard.press("Tab");
     await expect(options.locator("#" + key)).toBeFocused();
     await expect(options.locator("#" + key)).toHaveAccessibleName(/\S/);
@@ -229,10 +245,12 @@ test("A3 · controles con nombre, orden de Tab y opciones persistentes", async (
   await options.locator("#duckLevel").fill("32");
   await options.locator("#backend").fill("http://localhost:8080");
   await options.locator("#showText").check();
+  await options.locator("#wait").uncheck();
   await options.close();
   const reopened = await popup(browserSession);
   await expect(reopened.locator("#enabled")).not.toBeChecked();
   await expect(reopened.locator("#showText")).toBeChecked();
+  await expect(reopened.locator("#wait")).not.toBeChecked();
   for (const [key, val] of Object.entries({ mode: "pause", output: "both", volume: "73",
     duckLevel: "32", backend: "http://localhost:8080" })) await expect(reopened.locator("#" + key)).toHaveValue(val);
 });

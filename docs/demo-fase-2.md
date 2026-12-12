@@ -72,7 +72,7 @@ Latencias por trozo con modelos reales: ver `docs/streaming.md` (visión 5–200
 
 ## Limitaciones
 
-- Sin caché la primera descripción tarda de segundos a minutos (Gemini). Calienta antes.
+- Sin caché la primera descripción tarda de segundos a minutos (Gemini). Calienta antes. Con la opción de espera (activada por defecto), el vídeo se pausa solo mientras no hay descripciones preparadas y continúa al llegar.
 - Solo vídeos de hasta 10 minutos (`YT_MAX_SECONDS=600`). `YT_ALLOWLIST='*'` es solo para la demo local.
 - Whisper está desactivado en streaming (`STREAM_TRANSCRIBE=1` lo activa, a costa de 20–100 s más).
 - Vídeos con mucho diálogo tienen pocos huecos de ≥ 2 s y, por tanto, pocas descripciones.
