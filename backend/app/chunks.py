@@ -356,7 +356,7 @@ async def process_chunk(prep: Prepared, n: int, *, steps: Steps, params: dict[st
         introduced = _introduced(prep, n, params, cache_dir)
         results, per_gap = await process_gaps(ing, prep.gaps_in(n), steps, prep.context, prev=prev, sem=sem,
                                               cache_dir=cache_dir, memory=memory, speech=prep.speech,
-                                              span=prep.chunk_range(n), carry=n < prep.n_chunks - 1,
+                                              span=prep.chunk_range(n), carry=n < prep.n_chunks - 1, story_progressive=True,
                                               last_pause_end=_last_pause_end(prep, n, params, cache_dir),
                                               sheet_hint=ctx.with_introduced(ctx.vision_hint(prep.sheet), introduced),
                                               names=tuple(ctx.writer_names(prep.sheet)),

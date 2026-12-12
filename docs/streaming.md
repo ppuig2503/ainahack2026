@@ -111,3 +111,9 @@ Los trozos sin huecos (diálogo continuo) se completan al instante.
 - **Un planificador por proceso.** El registro vive en memoria: con varios procesos de uvicorn cada uno tendría el suyo (la caché en disco sí es compartida).
 - **`--offline` de la fase 1** (`POST /process`) sigue llamando a ALIA y Matxa reales porque `write.py` y `tts.py` ya existen; el streaming usa `offline_steps()`, totalmente simulado.
 - Los audios de cada trozo se escriben en `CACHE_DIR/<video_id>/ad-<start>.wav` y no se borran solos.
+
+## Arrancada progressiva del reproductor web
+
+`frontend/` usa este mismo WebSocket (`source: "local"`) y deja `POST /process` solo como reserva si no se puede conectar antes de `ready`. `frontend/startbuffer.js` calcula el colchón necesario antes de reproducir: con `r` = segundos de vídeo listos por segundo real, `B = max(30 s, (duración - posición) * (1 - r) + 10 s)` si `r < 1` y solo el primer trozo si `r >= 1`. Si aun así la posición llega a un tramo sin descripciones, el vídeo se pausa y continúa solo. Pruebas: `node --test frontend/startbuffer.test.js` (también desde pytest).
+
+En streaming la pasada de historia usa bloques de `STORY_BLOCK_SECONDS` (`progressive=True`): el trozo 0 solo espera al primer bloque y los demás se calculan en segundo plano.

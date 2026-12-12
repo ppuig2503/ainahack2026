@@ -121,6 +121,12 @@
         </span>
       </section>
 
+      <div id="prep" class="prep" hidden>
+        <progress id="prep-bar" max="1" value="0" aria-label="Descripcions llestes per començar"></progress>
+        <span id="prep-text" class="prep-text"></span>
+        <button id="start-now" type="button" class="pill">Reprodueix ara</button>
+      </div>
+
       <h1 id="video-title" class="video-title">Pa negre (tràiler)</h1>
       <div class="meta-row">
         <div class="meta-actions">
@@ -161,6 +167,8 @@
   </main>
 
   <audio id="ad-audio" preload="auto"></audio>
+  <script src="startbuffer.js"></script>
+  <script src="stream.js"></script>
   <script src="player.js"></script>
 </body>
 </html>

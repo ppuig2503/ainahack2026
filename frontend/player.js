@@ -7,7 +7,8 @@
  *   - mode "pause": pausa el vídeo, locuta la descripció i el reprèn sol (mode estès).
  * El commutador «Mode estès» força el mode "pause" per a tots els segments.
  *
- * Sense framework ni claus: només parla amb el backend propi (POST /process).
+ * Arrencada progressiva: WS /ws/stream (stream.js, startbuffer.js); POST /process de reserva.
+ * Sense framework ni claus: només parla amb el backend propi.
  */
 (() => {
   "use strict";
@@ -65,14 +66,19 @@
   const videoMeta = $("video-meta");
   const chipMode = $("chip-mode");
   const chipCount = $("chip-count");
+  const prep = $("prep");
+  const prepBar = $("prep-bar");
+  const prepText = $("prep-text");
+  const startNowBtn = $("start-now");
 
   // --- Estat ----------------------------------------------------------------
   const state = {
     manifest: null,
     segments: [],
-    played: new Set(),     // índexs ja locutats (o saltats per un seek)
+    played: new Set(),     // ids dels segments ja locutats (o saltats per un seek)
     active: null,          // {index, mode, cancel()} de la descripció en curs
-    lastIndex: null,       // última descripció locutada (per a la tecla R)
+    lastId: null,          // id de l'última descripció locutada (per a la tecla R)
+    stream: null,          // sessió de WS /ws/stream (arrencada progressiva), vegeu més avall
     adEnabled: true,
     extended: false,
     userVolume: 1,         // volum que ha triat l'usuari (no el de la rampa)
@@ -189,12 +195,12 @@
   async function playSegment(index) {
     const seg = state.segments[index];
     if (!seg || state.active) return;   // mai dues descripcions alhora
-    state.played.add(index);
-    state.lastIndex = index;
+    state.played.add(seg.id);
+    state.lastId = seg.id;
 
     const mode = effectiveMode(seg);
     const voice = speak(seg);
-    const active = { index, mode, voice, autoPaused: false };
+    const active = { index, id: seg.id, mode, voice, autoPaused: false };
     state.active = active;
 
     showCaption(seg);
@@ -233,14 +239,14 @@
     const t = video.currentTime;
     for (let i = 0; i < state.segments.length; i++) {
       const seg = state.segments[i];
-      if (state.played.has(i)) continue;
+      if (state.played.has(seg.id)) continue;
       if (t >= seg.start && t < Math.min(seg.end, seg.start + START_WINDOW)) {
         playSegment(i);
         return;
       }
       // Un segment que hem deixat enrere sense locutar (p. ex. per una altra
       // descripció llarga) es dona per perdut: no es reprodueix tard.
-      if (t >= seg.end) state.played.add(i);
+      if (t >= seg.end) state.played.add(seg.id);
     }
   }
 
@@ -250,8 +256,10 @@
     state.rafId = video.paused ? 0 : requestAnimationFrame(loop);
   }
 
-  video.addEventListener("timeupdate", () => { tick(); updateTimeline(); });
+  video.addEventListener("timeupdate", () => { tick(); updateTimeline(); evaluateGate(); });
   video.addEventListener("play", () => {
+    if (interceptPlay()) return;
+    notifyPosition("play");
     const a = state.active;
     if (a) {
       if (a.mode === "pause" && a.autoPaused) {
@@ -264,16 +272,19 @@
     if (!state.rafId) state.rafId = requestAnimationFrame(loop);
   });
   video.addEventListener("pause", () => {
+    notifyPosition("pause");
     const a = state.active;
     if (a && a.mode !== "pause") a.voice.pause();   // l'usuari pausa durant un duck
   });
   video.addEventListener("seeking", () => endActive());
   video.addEventListener("seeked", () => {
+    if (state.stream) state.stream.override = false;
+    notifyPosition("seek");
     // Els segments anteriors al punt nou es donen per vistos; els posteriors, no.
     const t = video.currentTime;
     state.played = new Set();
-    state.segments.forEach((seg, i) => {
-      if (t > seg.start + START_WINDOW || t >= seg.end) state.played.add(i);
+    state.segments.forEach((seg) => {
+      if (t > seg.start + START_WINDOW || t >= seg.end) state.played.add(seg.id);
     });
     tick();
     updateTimeline();
@@ -452,10 +463,11 @@
   function resetPlayback() {
     endActive();
     state.played = new Set();
-    state.lastIndex = null;
+    state.lastId = null;
   }
 
   function loadVideo(id) {
+    stopStreaming();
     resetPlayback();
     state.manifest = null;
     state.segments = [];
@@ -479,7 +491,7 @@
     renderSegments();
     // Si el vídeo ja ha avançat, els segments passats es donen per vistos.
     const t = video.currentTime;
-    state.segments.forEach((seg, i) => { if (t > seg.start + START_WINDOW) state.played.add(i); });
+    state.segments.forEach((seg) => { if (t > seg.start + START_WINDOW) state.played.add(seg.id); });
   }
 
   async function processVideo() {
@@ -532,6 +544,204 @@
     }
   }
 
+  // --- Arrencada progressiva (WS /ws/stream) -------------------------------
+  // El backend processa per trossos mentre es mira el vídeo. Fases de state.stream.phase:
+  //   "preparing": el vídeo no arrenca fins que hi ha el coixí de startBuffer (o «Reprodueix ara»).
+  //   "playing":   reproducció normal; si la posició arriba a un tram no llest, passa a "waiting".
+  //   "waiting":   vídeo en pausa pròpia fins que hi ha prou descripcions llestes per davant.
+  const SC = window.DescriuStart;
+  const FALLBACK_MSG = "No s'ha pogut connectar en continu; es processa tot el vídeo…";
+  const TRACK_DEBOUNCE_MS = 250;
+  let trackTimer = 0;
+
+  const getPlayback = () => ({ t: video.currentTime, playing: !video.paused, rate: video.playbackRate });
+  function notifyPosition(reason) { if (state.stream) state.stream.client.notify(reason); }
+
+  function addSegment(seg) {
+    if (state.segments.some((s) => s.id === seg.id)) return;   // el contracte: es descarta per id
+    state.segments = [...state.segments, seg].sort((a, b) => a.start - b.start);
+    // Un segment que arriba quan la posició ja l'ha passat no es locuta tard.
+    if (video.currentTime > seg.start + START_WINDOW) state.played.add(seg.id);
+    renderSegments();
+    if (state.active) highlight(state.segments.findIndex((s) => s.id === state.active.id));
+    clearTimeout(trackTimer);
+    trackTimer = setTimeout(() => attachTrack(state.segments), TRACK_DEBOUNCE_MS);
+  }
+
+  function streamNeeds(s) {
+    const pos = video.currentTime;
+    const rate = SC.estimateRate(s.samples, s.connectedAt);
+    const cov = SC.coverageAhead(s.ranges, pos, s.duration);
+    const end = cov.end || s.complete;
+    return { cov, end, rate, needed: SC.startBuffer({ duration: s.duration, position: pos, rate }) };
+  }
+
+  function showPrep(text, ahead, needed) {
+    prep.hidden = false;
+    prepText.textContent = text;
+    prepBar.max = Math.max(1, needed);
+    prepBar.value = Math.min(ahead, Math.max(1, needed));
+  }
+  const hidePrep = () => { prep.hidden = true; };
+
+  function evaluateGate() {
+    const s = state.stream;
+    if (!s || !s.ready) return;
+    const { cov, end, rate, needed } = streamNeeds(s);
+    const ready = end || cov.ahead >= needed - SC.CONFIG.EPS;
+    const eta = SC.etaSeconds(needed, cov.ahead, rate);
+    if (s.phase === "preparing") {
+      if (!ready) return showPrep(SC.progressText({ ahead: cov.ahead, needed, eta }), cov.ahead, needed);
+      beginPlayback(s, "Llest per reproduir");
+    } else if (s.phase === "playing") {
+      const stalled = !video.paused && !s.override && !video.seeking && !state.active && s.live &&
+        !end && cov.ahead < SC.CONFIG.STALL_AHEAD;
+      if (!stalled) return;
+      s.phase = "waiting";
+      s.ownPause = true;
+      video.pause();
+      announce("Esperant les descripcions… el vídeo continuarà sol");
+      showPrep(SC.progressText({ ahead: cov.ahead, needed, eta, verb: "Esperant", tail: "continua" }), cov.ahead, needed);
+    } else if (s.phase === "waiting") {
+      if (!ready && s.live) {
+        return showPrep(SC.progressText({ ahead: cov.ahead, needed, eta, verb: "Esperant", tail: "continua" }), cov.ahead, needed);
+      }
+      s.phase = "playing";
+      hidePrep();
+      announce("Descripcions a punt, es reprèn la reproducció");
+      resumeVideo(s);
+    }
+  }
+
+  function resumeVideo(s) {
+    s.resuming = true;
+    video.play().catch(() => announce("Prem reprodueix per continuar"))
+      .finally(() => { s.resuming = false; s.ownPause = false; });
+  }
+
+  function beginPlayback(s, message) {
+    s.phase = "playing";
+    hidePrep();
+    announce(message);
+    if (s.autoStart) resumeVideo(s);
+  }
+
+  // L'usuari prem play abans del coixí: s'aplaça i arrenca sol (retorna true si ho intercepta).
+  function interceptPlay() {
+    const s = state.stream;
+    if (!s) return false;
+    if (s.phase === "preparing") {
+      video.pause();
+      s.autoStart = true;
+      announce("Preparant les descripcions… el vídeo començarà sol quan estigui a punt");
+      return true;
+    }
+    if (s.phase === "waiting" && !s.resuming) {
+      // L'usuari vol seguir sense esperar: es respecta fins al proper salt.
+      s.phase = "playing";
+      s.override = true;
+      hidePrep();
+    }
+    return false;
+  }
+
+  function startNow() {
+    const s = state.stream;
+    if (!s || s.phase === "playing") return;
+    s.override = true;
+    s.autoStart = true;
+    s.phase = "playing";
+    hidePrep();
+    announce("Es reprodueix sense esperar més");
+    resumeVideo(s);
+  }
+
+  function onStreamStatus(m) {
+    const s = state.stream;
+    if (!s) return;
+    s.ranges = m.ready_ranges || [];
+    s.complete = s.complete || m.state === "complete";
+    s.samples = [...s.samples, { t: performance.now(), ready: SC.readyTotal(s.ranges) }];
+    if (m.state !== s.lastState) {
+      s.lastState = m.state;
+      if (m.state === "complete" || m.state === "ready") announce(m.message);
+    }
+    evaluateGate();
+  }
+
+  function onStreamComplete(m) {
+    const s = state.stream;
+    if (!s) return;
+    s.complete = true;
+    processText.textContent = `Fet: ${state.segments.length} descripcions`;
+    spinner.hidden = true;
+    processBtn.disabled = false;
+    processBtn.removeAttribute("aria-busy");
+    evaluateGate();
+  }
+
+  function onStreamFailed(beforeReady) {
+    const s = state.stream;
+    if (!s) return;
+    if (beforeReady) {
+      stopStreaming();
+      announce(FALLBACK_MSG);
+      processVideo();
+      return;
+    }
+    // Sense connexió després d'haver arrencat: es manté el que ja hi ha, sense esperar més.
+    s.live = false;
+    s.complete = true;
+    evaluateGate();
+    announce("S'ha perdut la connexió amb el servidor; només hi haurà les descripcions ja rebudes");
+  }
+
+  function startStreaming(id) {
+    stopStreaming();
+    resetPlayback();
+    state.segments = [];
+    state.manifest = null;
+    renderSegments();
+    attachTrack([]);
+    processBtn.disabled = true;
+    processBtn.setAttribute("aria-busy", "true");
+    processStatus.hidden = false;
+    spinner.hidden = false;
+    processText.textContent = "Processant en continu…";
+    announce("Preparant les descripcions…");
+    const s = {
+      phase: "preparing", ready: false, live: true, complete: false, override: false, autoStart: true,
+      ownPause: false, resuming: false, duration: 0, ranges: [], samples: [], lastState: null,
+      connectedAt: performance.now(), client: null,
+    };
+    state.stream = s;
+    video.pause();
+    showPrep("Preparant: connectant amb el servidor…", 0, 1);
+    s.client = window.DescriuStream.connect({
+      videoId: id,
+      getPlayback,
+      onReady: (m) => { s.ready = true; s.duration = m.duration || video.duration || 0; evaluateGate(); },
+      onSegment: addSegment,
+      onStatus: onStreamStatus,
+      onComplete: onStreamComplete,
+      onError: (m) => { announce(m.message); if (!m.retryable && !s.ready) onStreamFailed(true); },
+      onLive: (live) => { s.live = live; if (!live) evaluateGate(); },
+      onFailed: onStreamFailed,
+    });
+  }
+
+  function stopStreaming() {
+    const s = state.stream;
+    if (!s) return;
+    state.stream = null;
+    clearTimeout(trackTimer);
+    s.client && s.client.close();
+    hidePrep();
+    spinner.hidden = true;
+    processBtn.disabled = false;
+    processBtn.removeAttribute("aria-busy");
+  }
+
   // --- Controls de l'audiodescripció --------------------------------------
   function setAdEnabled(on) {
     state.adEnabled = on;
@@ -540,7 +750,7 @@
     else {
       // En reactivar, no es reprodueixen descripcions que ja han passat.
       const t = video.currentTime;
-      state.segments.forEach((seg, i) => { if (t > seg.start + START_WINDOW) state.played.add(i); });
+      state.segments.forEach((seg) => { if (t > seg.start + START_WINDOW) state.played.add(seg.id); });
     }
     announce(on ? "Audiodescripció activada" : "Audiodescripció desactivada");
   }
@@ -554,10 +764,10 @@
   }
 
   function replayLast() {
-    if (state.lastIndex == null) return announce("Encara no hi ha cap descripció per repetir");
-    const i = state.lastIndex;
+    const i = state.segments.findIndex((seg) => seg.id === state.lastId);
+    if (i < 0) return announce("Encara no hi ha cap descripció per repetir");
     endActive();
-    state.played.delete(i);
+    state.played.delete(state.lastId);
     playSegment(i);
   }
 
@@ -704,10 +914,11 @@
   });
   fullBtn.addEventListener("click", toggleFullscreen);
   replayBtn.addEventListener("click", replayLast);
+  startNowBtn.addEventListener("click", startNow);
   adToggle.addEventListener("click", () => setAdEnabled(!state.adEnabled));
   extendedToggle.addEventListener("click", () => setExtended(!state.extended));
   adVolume.addEventListener("input", () => { adAudio.volume = Number(adVolume.value); });
-  processBtn.addEventListener("click", processVideo);
+  processBtn.addEventListener("click", () => startStreaming(videoSelect.value));
   videoSelect.addEventListener("change", () => loadVideo(videoSelect.value));
 
   document.addEventListener("keydown", (e) => {
@@ -736,7 +947,7 @@
   if ("speechSynthesis" in window) speechSynthesis.getVoices();
 
   // Exposat per a proves i per a T16/T17.
-  window.descriu = { state, loadManifest, loadVideo, processVideo, buildVtt };
+  window.descriu = { state, loadManifest, loadVideo, processVideo, startStreaming, buildVtt };
 
   syncPlayState();
   loadVideoMenu();

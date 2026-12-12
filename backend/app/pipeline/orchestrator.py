@@ -327,7 +327,7 @@ async def _process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = 
                         memory: VideoMemory | None = None,
                         speech: list[tuple[float, float]] | None = None,
                         span: tuple[float, float] | None = None, carry: bool = False, story: Any = None,
-                        ) -> tuple[list[tuple[Gap, str, Any, Decision]], list[dict[str, Any]]]:
+                        story_progressive: bool = False) -> tuple[list[tuple[Gap, str, Any, Decision]], list[dict[str, Any]]]:
     """Visión -> decisión (serie, encadenando `prev`) -> redacción + voz (paralelo) -> modo por encaje.
 
     Devuelve los resultados de los huecos que produjeron audio (la forma que espera
@@ -343,6 +343,7 @@ async def _process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = 
     siguen el camino por hueco. `carry`: quedan eventos para el trozo siguiente (streaming).
     `story` (pipeline/story.py): historia ya calculada; si falta y hay paso `steps.story`, se calcula (o se
     lee de la caché) la primera vez que hace falta y así se comparte entre trozos.
+    `story_progressive` (streaming): solo se espera al primer bloque de historia; el resto va en segundo plano.
     """
     memory = memory if memory is not None else VideoMemory()
     out_dir = cache.video_dir(ing.video_id, cache_dir)
@@ -360,7 +361,7 @@ async def _process_gaps(ing: Any, gaps: list[Gap], steps: Steps, context: str = 
         span = span or (min(g.start for g in gaps), max(g.end for g in gaps))
         if story is None and steps.story is not None:
             from .story import get_story
-            story = await get_story(ing, steps, speech, span, out_dir, sem)
+            story = await get_story(ing, steps, speech, span, out_dir, sem, story_progressive)
         engine = EventEngine(ing, steps, gaps, span, story)
     adopt_story_cast(memory, story)
     lines = await _load_dialogue(ing, gaps, steps, speech, sem, out_dir, span,

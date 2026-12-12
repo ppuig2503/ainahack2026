@@ -268,3 +268,9 @@ kbd {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+
+/* Indicador de l'arrencada progressiva */
+.prep { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 12px 0 0; padding: 10px 12px; background: var(--surface-2, #1f1f1f); border-radius: 12px; }
+.prep[hidden] { display: none; }
+.prep progress { width: 140px; height: 8px; accent-color: var(--text); }
+.prep-text { color: var(--muted); flex: 1 1 220px; }

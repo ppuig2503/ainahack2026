@@ -147,18 +147,22 @@ def dedupe_against_key(events: list[Event], key: list[Event], seconds: float = K
     return [e for e in events if all(abs(e.t - k.t) > seconds for k in key)]
 
 
-def split_blocks(duration: float) -> list[Block]:
-    """Un solo bloque si cabe en STORY_MAX_SECONDS; si no, bloques iguales de ~STORY_BLOCK_SECONDS."""
-    if duration <= STORY_MAX_SECONDS:
+def split_blocks(duration: float, progressive: bool = False) -> list[Block]:
+    """Un solo bloque si cabe en STORY_MAX_SECONDS; si no, bloques iguales de ~STORY_BLOCK_SECONDS.
+
+    `progressive` (streaming): el límite de un solo bloque baja a STORY_BLOCK_SECONDS, para que el
+    primer trozo no espere a la historia de todo el vídeo.
+    """
+    if duration <= (STORY_BLOCK_SECONDS if progressive else STORY_MAX_SECONDS):
         return [(0.0, round(duration, 3))]
     n = max(1, math.ceil(duration / STORY_BLOCK_SECONDS - 0.25))
     step = duration / n
     return [(round(k * step, 3), round((k + 1) * step, 3)) for k in range(n)]
 
 
-def blocks_needed(duration: float, span: Block) -> list[Block]:
+def blocks_needed(duration: float, span: Block, progressive: bool = False) -> list[Block]:
     """Bloques que hay que tener para cubrir `span` (los anteriores van incluidos: pasan su resumen)."""
-    blocks = split_blocks(duration)
+    blocks = split_blocks(duration, progressive)
     last = max((i for i, b in enumerate(blocks) if b[0] < span[1] - 1e-6), default=0)
     return blocks[:last + 1]
 
@@ -373,25 +377,24 @@ async def _block_dialogue(ing: Any, steps: Any, speech: list[Block] | None, bloc
     return format_dialogue(lines, *block)
 
 
-_locks: dict[tuple[int, str], asyncio.Lock] = {}
+_locks: dict[tuple[int, str, float], asyncio.Lock] = {}
+_prefetch: dict[tuple[int, str], asyncio.Task] = {}
 
 
-def _lock(video_id: str) -> asyncio.Lock:
-    # Un candado por vídeo y por bucle de eventos (los tests crean varios bucles).
-    return _locks.setdefault((id(asyncio.get_running_loop()), video_id), asyncio.Lock())
+def _lock(video_id: str, block: Block) -> asyncio.Lock:
+    # Un candado por vídeo, bloque y bucle de eventos (los tests crean varios bucles): el trozo 0
+    # solo espera al bloque 0 aunque el precálculo esté calculando uno posterior.
+    return _locks.setdefault((id(asyncio.get_running_loop()), video_id, block[0]), asyncio.Lock())
 
 
-async def get_story(ing: Any, steps: Any, speech: list[Block] | None, span: Block, out_dir: Path,
-                    sem: asyncio.Semaphore) -> Story | None:
-    """Historia que cubre `span`: de la caché o calculada (una sola vez por bloque y vídeo).
-
-    Un fallo se registra y devuelve None: el motor sigue sin historia, como antes.
-    """
+async def _compute_blocks(ing: Any, steps: Any, speech: list[Block] | None, blocks: list[Block], out_dir: Path,
+                          sem: asyncio.Semaphore) -> list[StoryBlock] | None:
+    """Bloques en orden (cada uno recibe el resumen y el reparto de los anteriores); None si alguno falla."""
     from .orchestrator import _call
 
-    async with _lock(ing.video_id):
-        done: list[StoryBlock] = []
-        for block in blocks_needed(ing.duration, span):
+    done: list[StoryBlock] = []
+    for block in blocks:
+        async with _lock(ing.video_id, block):
             cached = load_block(out_dir, block)
             if cached is None:
                 try:
@@ -406,5 +409,32 @@ async def get_story(ing: Any, steps: Any, speech: list[Block] | None, span: Bloc
                     return None
                 save_block(out_dir, cached)
                 log.info("story %.1f-%.1f s: %s | %d momentos clave", *block, cached.summary, len(cached.moments))
-            done.append(cached)
-        return Story(tuple(done))
+        done.append(cached)
+    return done
+
+
+def _start_prefetch(ing: Any, steps: Any, speech: list[Block] | None, out_dir: Path, sem: asyncio.Semaphore) -> None:
+    """Calcula en segundo plano los bloques posteriores (una sola vez por vídeo), para que los
+    trozos siguientes ya los tengan."""
+    key = (id(asyncio.get_running_loop()), ing.video_id)
+    if key in _prefetch and not _prefetch[key].done():
+        return
+    _prefetch[key] = asyncio.create_task(
+        _compute_blocks(ing, steps, speech, split_blocks(ing.duration, True), out_dir, sem))
+
+
+async def get_story(ing: Any, steps: Any, speech: list[Block] | None, span: Block, out_dir: Path,
+                    sem: asyncio.Semaphore, progressive: bool = False) -> Story | None:
+    """Historia que cubre `span`: de la caché o calculada (una sola vez por bloque y vídeo).
+
+    Un fallo se registra y devuelve None: el motor sigue sin historia, como antes.
+    `progressive` (streaming): bloques de STORY_BLOCK_SECONDS; solo se espera a los que cubren `span` y
+    el resto se calcula en segundo plano.
+    """
+    needed = blocks_needed(ing.duration, span, progressive)
+    done = await _compute_blocks(ing, steps, speech, needed, out_dir, sem)
+    if done is None:
+        return None
+    if progressive and len(needed) < len(split_blocks(ing.duration, True)):
+        _start_prefetch(ing, steps, speech, out_dir, sem)
+    return Story(tuple(done))

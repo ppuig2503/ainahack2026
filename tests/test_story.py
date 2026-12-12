@@ -453,3 +453,33 @@ def test_key_moment_skips_short_slot_and_pauses_combined_with_neighbour(full_pat
     assert len(plan.assignments) == 1 and plan.assignments[0].slot.pause
     assert [e.description for e in plan.assignments[0].events] == ["a", "b"]
     assert schedule([key(10.0, "a")], [Slot(10.0, 15.0)], []).assignments[0].slot.pause is False
+
+
+# --- streaming: el primer trozo no espera a la historia de todo el vídeo ------------------
+
+def test_progressive_split_uses_block_seconds():
+    assert st.split_blocks(180, progressive=True) == [(0.0, 90.0), (90.0, 180.0)]
+    assert st.split_blocks(100, progressive=True) == [(0.0, 100.0)]
+    assert st.blocks_needed(180, (0.0, 30.0), progressive=True) == [(0.0, 90.0)]
+
+
+def test_progressive_story_waits_only_for_first_block_and_prefetches_rest(tmp_path):
+    calls = []
+
+    def story(video, block, dialogue, prev, out_dir, *extra):
+        calls.append(block)
+        return st.StoryBlock(block[0], block[1], f"resum {block[0]:.0f}", moments=())
+
+    steps = orch.Steps(None, None, None, None, story=story)
+    ing = IngestResult("v", Path("v.mp4"), Path("a.wav"), 180.0, [Shot(0, 180)])
+
+    async def go():
+        sem = asyncio.Semaphore(2)
+        first = await st.get_story(ing, steps, None, (0.0, 30.0), tmp_path, sem, progressive=True)
+        at_return = list(calls)
+        await asyncio.gather(*st._prefetch.values())
+        return first, at_return
+
+    first, at_return = asyncio.run(go())
+    assert at_return == [(0.0, 90.0)] and len(first.blocks) == 1  # el chunk 0 solo esperó al bloque 0
+    assert calls == [(0.0, 90.0), (90.0, 180.0)]  # el segundo se calculó después, encadenado
