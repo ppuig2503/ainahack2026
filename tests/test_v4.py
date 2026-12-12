@@ -311,3 +311,38 @@ def test_long_gap_chained_segments(v4, tmp_path, monkeypatch):
     results, _ = run(make_steps(evs), [egap(25, 45, shots[0])], ing, tmp_path, monkeypatch, span=(0.0, 60.0))
     assert [(g.start, g.end) for g, *_ in results] == [(25, 30), (30.3, 45)]
     assert results[1][0].shot == shots[1]
+
+
+# --- Micropausa y frases que solo dicen que alguien habla ------------------------------------------
+
+from types import SimpleNamespace  # noqa: E402
+
+
+def _draft(start: float, dur: float, audio_s: float, importance: int = 2) -> "orch._Draft":
+    gap = Gap(start, start + dur, Shot(0.0, 200.0), None, 0)
+    dec = Decision(describe=True, importance=importance, review=False, confidence=0.9, tipo="accio", mode="duck")
+    return orch._Draft(gap, VisionResult(description="x"), dec, "Surt corrents.",
+                       SimpleNamespace(duration=audio_s, audio=b"", text="Surt corrents."), fits=False)
+
+
+def test_micro_pause_saves_short_draft_that_does_not_fit(v4):
+    res = asyncio.run(orch._assign_modes([_draft(16.0, 1.1, 2.1)], None, None, {}, None))
+    assert [r[3].mode for r in res] == ["pause"]
+
+
+def test_micro_pause_limits(v4):
+    assert not orch.micro_pause_allowed(_draft(16.0, 1.1, 2.1, importance=1), None)
+    assert not orch.micro_pause_allowed(_draft(16.0, 1.1, 6.0), None)
+    assert not orch.micro_pause_allowed(_draft(16.0, 1.1, 2.1), 10.0)
+    assert orch.micro_pause_allowed(_draft(30.0, 1.1, 2.1), 10.0)
+
+
+def test_micro_pause_off_without_v4():
+    assert not orch.micro_pause_allowed(_draft(16.0, 1.1, 2.1), None)
+
+
+def test_only_talking():
+    assert write_mod.only_talking("Josep Lopes parla.")
+    assert write_mod.only_talking("En Lopes parla amb la Mercedes.")
+    assert not write_mod.only_talking("En Lopes parla davant del micròfon i agita les mans.")
+    assert not write_mod.only_talking("Lopes surt corrents.")

@@ -301,7 +301,7 @@ def _label_prompt(vision: VisionResult, decision: Decision, budget_words: int,
         f"Hi ha molt poc temps: escriu una etiqueta de 2 a {budget_words} paraules, màxim absolut "
         f"{budget_words}: subjecte + verb en present, sense articles ni farciment, amb el fet més "
         "concret que es veu. Exemples: «Entra la Laura.», «S'apaga el llum.», «Ell somriu.». "
-        "Usa només fets de la descripció."
+        "Mai no diguis que algú parla, diu o conversa: això ja se sent. Usa només fets de la descripció."
     )
     system = SYSTEM_PROMPT
     if names:
@@ -562,7 +562,19 @@ def write(vision: VisionResult, decision: Decision, budget_words: int, names: tu
         text = shorten(text, budget_words)
     if count_words(text) > budget_words:
         text = first_sentences_within(text, budget_words) or text
+    if config.ENGINE_V4 and only_talking(text):
+        log.info("write: la frase només diu que algú parla (%s); es descarta", text)
+        return ""
     return apply_names(apply_cast_labels(text, decision.cast), decision.names, decision.new_names)
+
+
+TALK_ONLY = re.compile(r"^\W*(?:\S+\s+){0,4}?(?:parla|parlen|diu|diuen|conversa|conversen|xerra|xerren)"
+                       r"(?:\s+(?:amb|a)\s+\S+(?:\s+\S+)?)?\W*$", re.IGNORECASE)
+
+
+def only_talking(text: str) -> bool:
+    """(v4) ¿La frase solo dice que alguien habla? («Josep Lopes parla.»): sobra, el diálogo ya se oye."""
+    return bool(TALK_ONLY.match(text.strip()))
 
 
 STRICT_REWRITE = (

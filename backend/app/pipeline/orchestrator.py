@@ -57,7 +57,7 @@ PIPELINE_VERSION = 12  # sin ENGINE_V4; con v4, PIPELINE_VERSION_V4 (usa `pipeli
 # 13 (ENGINE_V4): márgenes de entrada/cola en los huecos, huecos de 1,2 s, 3 palabras/s y etiquetas en huecos
 # cortos, tipo de evento (acción/reacción primero), lugar solo al cambiar de escena, densidad objetivo y
 # cobertura mínima, huecos largos encadenados y Gemini con razonamiento bajo y refuerzo.
-PIPELINE_VERSION_V4 = 13
+PIPELINE_VERSION_V4 = 14  # 14: micropausa y filtro de «X parla»; 13: motor v4
 ATTEMPTS = 3
 FIT_EPSILON = 1e-6  # s; tolerancia al comparar duración de audio y hueco
 BACKOFF = 0.5  # s; se duplica en cada reintento (0,5 / 1 / 2)
@@ -667,6 +667,16 @@ def pause_allowed(dec: Decision, start: float, last_pause_end: float | None, key
     return last_pause_end is None or start - last_pause_end >= interval
 
 
+def micro_pause_allowed(d: "_Draft", last_pause_end: float | None) -> bool:
+    """(v4) Micropausa: el audio ya hecho no cabe en el hueco pero es corto e importante; el vídeo se para
+    mientras se dice en vez de descartarlo (ver MICRO_PAUSE_* en config)."""
+    if not config.ENGINE_V4 or d.key or d.dec.opening:
+        return False
+    if d.dec.importance < config.MICRO_PAUSE_MIN_IMPORTANCE or float(d.audio.duration) > config.MICRO_PAUSE_MAX_SECONDS:
+        return False
+    return last_pause_end is None or d.gap.start - last_pause_end >= config.MICRO_PAUSE_INTERVAL_SECONDS
+
+
 async def _pause_audio(steps: Steps, d: _Draft, sem: asyncio.Semaphore, timing: dict[str, float]) -> Any:
     """Voz de la pausa: la apertura reutiliza su texto; el resto se redacta con PAUSE_MAX_WORDS."""
     text = d.written
@@ -694,6 +704,10 @@ async def _assign_modes(drafts: list[_Draft], steps: Steps, sem: asyncio.Semapho
             continue
         if d.fits:
             results.append((d.gap, spoken, d.audio, d.dec.model_copy(update={"mode": "duck"})))
+            continue
+        if micro_pause_allowed(d, last_pause_end):
+            last_pause_end = d.gap.start + float(d.audio.duration)
+            results.append((d.gap, spoken, d.audio, d.dec.model_copy(update={"mode": "pause"})))
             continue
         if not pause_allowed(d.dec, d.gap.start, last_key_end if d.key else last_pause_end, d.key):
             log.info("hueco %.2f s: el audio (%.1f s) no cabe en %.1f s y no se permite pausa: se descarta",

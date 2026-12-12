@@ -177,6 +177,13 @@ SHORT_SLOT_MAX_WORDS: int = 4
 EVENT_LOW_SLOT_ACTION_SECONDS: float = 2.0  # una acción/reacción de importancia 1 entra en huecos de al menos esto
 AD_TARGET_PER_MIN: float = 5.0  # por debajo de esta densidad (AD/min, ventana de 60 s) se relaja la importancia 1
 AD_MAX_PER_MIN: float = 8.0  # por encima, solo importancia >= 2 o momentos clave
+# Micropausa (v4): en series con mucho diálogo los huecos son de ~1 s y la frase no cabe. Si el audio ya
+# redactado (sin reescribirlo: no añade latencia) dura como mucho MICRO_PAUSE_MAX_SECONDS, la importancia
+# es >= MICRO_PAUSE_MIN_IMPORTANCE y han pasado MICRO_PAUSE_INTERVAL_SECONDS desde la última pausa, el vídeo
+# se para en el hueco mientras se dice, en vez de descartarla.
+MICRO_PAUSE_MAX_SECONDS: float = _env_float("MICRO_PAUSE_MAX_SECONDS", 4.5)
+MICRO_PAUSE_MIN_IMPORTANCE: int = 2
+MICRO_PAUSE_INTERVAL_SECONDS: float = _env_float("MICRO_PAUSE_INTERVAL_SECONDS", 10.0)
 COVERAGE_MAX_SILENCE_SECONDS: float = 40.0  # tanto sin AD: CatDecide no veta y la importancia 1 entra
 LONG_GAP_SPLIT_SECONDS: float = 8.0  # huecos de al menos esto se parten en subhuecos encadenados
 SUBSLOT_MIN_SECONDS: float = 4.0  # >= KEY_MIN_SLOT_SECONDS: un momento clave cabe en un subhueco
