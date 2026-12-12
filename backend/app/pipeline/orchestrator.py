@@ -557,8 +557,9 @@ async def _checked_write(steps: Steps, vis: VisionResult, dec: Decision, budget:
         except Exception as exc:  # noqa: BLE001
             log.warning("factcheck %s: el intento sin etiquetas falló (%s)", where, exc)
             return ""
-        if last.strip() and await _grounded(steps, vis, last, plain, timing):
-            log.info("factcheck %s: sin etiquetas ok: %s", where, last)
+        if last.strip():  # sale de lo que Gemini vio en el vídeo: se dice aunque CatDecide dude
+            log.info("factcheck %s: momento clave sin etiquetas (%s): %s", where, "fiel" if await _grounded(
+                steps, vis, last, plain, timing) else "sin confirmar", last)
             return last
     log.info("factcheck %s: la reescritura tampoco es fiel: se descarta", where)
     return ""

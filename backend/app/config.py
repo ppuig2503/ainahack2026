@@ -138,6 +138,7 @@ PAUSE_KEY_INTERVAL_SECONDS: float = 20.0
 KEY_BREAK_MIN_SILENCE: float = 0.25
 KEY_PAUSE_SEARCH_SECONDS: float = 6.0
 KEY_MAX_AGE_SECONDS: float = 10.0
+KEY_MIN_SLOT_SECONDS: float = 4.0  # un momento clave no cabe en un hueco más corto: pide pausa (y se une al vecino)
 KEY_PAUSE_COMBINED_WORDS: int = 24  # presupuesto de una pausa que une dos momentos clave
 # Volumen del vídeo durante una descripción en modo "duck" (lo aplica el reproductor).
 DUCK_VOLUME: float = 0.25

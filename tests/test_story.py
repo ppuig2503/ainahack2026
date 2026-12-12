@@ -446,3 +446,10 @@ def test_key_moment_retries_without_cast_labels_when_factcheck_fails():
     assert out == "Frase neta." and calls == [["l'home alt"], []]
     normal = dec.model_copy(update={"key": False})
     assert asyncio.run(orch._checked_write(steps, vis, normal, 15, {}, "t")) == ""
+
+
+def test_key_moment_skips_short_slot_and_pauses_combined_with_neighbour():
+    plan = schedule([key(41.0, "a"), key(51.5, "b")], [Slot(49.2, 52.0)], [])
+    assert len(plan.assignments) == 1 and plan.assignments[0].slot.pause
+    assert [e.description for e in plan.assignments[0].events] == ["a", "b"]
+    assert schedule([key(10.0, "a")], [Slot(10.0, 15.0)], []).assignments[0].slot.pause is False

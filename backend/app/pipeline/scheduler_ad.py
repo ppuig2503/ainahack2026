@@ -26,6 +26,7 @@ from dataclasses import dataclass
 
 from ..config import (EVENT_COMBINE_MIN_IMPORTANCE, EVENT_COMBINE_MIN_WORDS, EVENT_LOW_SLOT_SECONDS,
                       EVENT_MAX_AGE, EVENT_PENDING_MAX, KEY_BREAK_MIN_SILENCE, KEY_MAX_AGE_SECONDS,
+                      KEY_MIN_SLOT_SECONDS,
                       KEY_PAUSE_SEARCH_SECONDS, PAUSE_KEY_INTERVAL_SECONDS, PAUSE_MAX_WORDS,
                       PAUSE_MIN_INTERVAL_SECONDS, WORDS_PER_SECOND)
 from .events import MAX_IMPORTANCE, Event
@@ -67,6 +68,8 @@ def slot_words(slot: Slot) -> int:
 def _eligible(e: Event, slot: Slot, cutoff: float) -> bool:
     if e.importance <= 0 or (e.t < cutoff - EPS and not e.key):
         return False
+    if e.key and slot.duration < KEY_MIN_SLOT_SECONDS - EPS:
+        return False  # su frase no cabría: pausa en un corte de frase
     max_age = KEY_MAX_AGE_SECONDS if e.key else EVENT_MAX_AGE
     if e.t > slot.end + EPS or e.t < slot.start - max_age - EPS:
         return False
